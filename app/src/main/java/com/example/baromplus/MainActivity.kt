@@ -1919,7 +1919,7 @@ private fun VoiceButton(active: Boolean = false, onClick: () -> Unit) {
     ) {
         Canvas(modifier = Modifier.width(22.dp).height(20.dp)) {
             val heights = listOf(0.3f, 0.6f, 1f, 0.6f, 0.3f)
-            val sw = 2.6.dp.toPx()
+            val sw = 1.6.dp.toPx()
             val gap = (size.width - sw * heights.size) / (heights.size - 1)
             heights.forEachIndexed { k, h ->
                 val x = sw / 2f + k * (sw + gap)
