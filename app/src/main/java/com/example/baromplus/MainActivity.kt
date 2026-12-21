@@ -291,7 +291,15 @@ private fun parseKey(raw: String): Int? = parseCenti(raw, 9.99)
 private data class Sheet(val name: String, val entries: List<Int>, val maxQ: Int)
 
 // One saved paper: its total, tagged with the class and exam that were set at the time.
-private data class Mem(val school: String, val cls: String, val exam: String, val score: Int)
+// "entries" are the scores that were typed on the main screen and added up to the total
+// (empty for papers saved before this was stored).
+private data class Mem(
+    val school: String,
+    val cls: String,
+    val exam: String,
+    val score: Int,
+    val entries: List<Int> = emptyList()
+)
 
 // What a memory delete removed: the papers with their old positions, plus the exam's date if the whole exam went.
 private data class MemUndo(
@@ -425,7 +433,7 @@ private fun snapToDb(db: BaromDb, s: Snap) {
         d.clearClasses(); d.clearExams(); d.clearExamDates(); d.clearState()
         d.putSheets(s.sheets.mapIndexed { i, sh -> SheetRow(i, sh.name, sh.maxQ) })
         d.putEntries(s.sheets.flatMapIndexed { i, sh -> sh.entries.mapIndexed { j, v -> EntryRow(i, j, v) } })
-        d.putMemory(s.memory.mapIndexed { i, m -> MemRow(i, m.school, m.cls, m.exam, m.score) })
+        d.putMemory(s.memory.mapIndexed { i, m -> MemRow(i, m.school, m.cls, m.exam, m.score, m.entries.joinToString(",")) })
         d.putSchools(s.schools.mapIndexed { i, n -> SchoolRow(i, n) })
         d.putClasses(s.classes.mapIndexed { i, c -> ClassRow(i, c.first, c.second) })
         d.putExams(s.exams.mapIndexed { i, e -> ExamRow(i, e.first, e.second, e.third) })
@@ -450,7 +458,7 @@ private fun dbToSnap(db: BaromDb): Snap {
         school = st?.school.orEmpty(),
         cls = st?.cls.orEmpty(),
         exam = st?.exam.orEmpty(),
-        memory = d.memory().map { Mem(it.school, it.cls, it.exam, it.score) },
+        memory = d.memory().map { Mem(it.school, it.cls, it.exam, it.score, it.entries.split(",").mapNotNull { e -> e.toIntOrNull() }) },
         schools = d.schools().map { it.name },
         classes = d.classes().map { it.school to it.name },
         exams = d.exams().map { Triple(it.school, it.cls, it.name) },
@@ -1098,7 +1106,7 @@ private fun GradeSumScreen(
                     Toast.makeText(context, "اول نمره وارد کن", Toast.LENGTH_SHORT).show()
                 } else {
                     buzzer.tap()
-                    memory.add(Mem(school, cls, exam, total))
+                    memory.add(Mem(school, cls, exam, total, sheet.entries))
                     // the total is zero again and all entered scores are cleared
                     cleared = null
                     update { it.copy(entries = emptyList()) }
@@ -2100,6 +2108,8 @@ private fun MemoryDialog(
     var picked by remember { mutableStateOf<Pair<String, String>?>(if (curKey in groups) curKey else groups.lastOrNull()) }
     var confirmDelete by remember { mutableStateOf(false) }
     var editIdx by remember { mutableStateOf<Int?>(null) }
+    // the paper whose typed scores are open under it
+    var openIdx by remember { mutableStateOf<Int?>(null) }
 
     // the exam being shown (falls back if its last paper was deleted)
     val sel = picked?.takeIf { it in groups } ?: groups.lastOrNull()
@@ -2197,14 +2207,44 @@ private fun MemoryDialog(
                                 }
 
                                 if (listOnly) items.forEachIndexed { k, iv ->
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text(
-                                            text = "${(k + 1).toString().toFa()}) ${fmtTotal(iv.value.score)}",
-                                            style = body,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        TextButton(onClick = { editIdx = iv.index }) { Text("ویرایش", style = body) }
-                                        TextButton(onClick = { onDelete(iv.index) }) { Text("حذف", style = body) }
+                                    Column(modifier = Modifier.fillMaxWidth()) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            // tap a score: its typed scores open (or close) under it
+                                            Text(
+                                                text = "${(k + 1).toString().toFa()}) ${fmtTotal(iv.value.score)}",
+                                                style = body,
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .clickableNoRipple { openIdx = if (openIdx == iv.index) null else iv.index }
+                                                    .padding(vertical = 6.dp)
+                                            )
+                                            TextButton(onClick = { editIdx = iv.index }) { Text("ویرایش", style = body) }
+                                            TextButton(onClick = {
+                                                openIdx = null
+                                                onDelete(iv.index)
+                                            }) { Text("حذف", style = body) }
+                                        }
+                                        if (openIdx == iv.index) {
+                                            if (iv.value.entries.isEmpty()) {
+                                                Text(
+                                                    text = "نمره‌های این برگه ذخیره نشده.",
+                                                    style = body,
+                                                    modifier = Modifier.padding(bottom = 6.dp)
+                                                )
+                                            } else {
+                                                // one line that scrolls sideways
+                                                Text(
+                                                    text = iv.value.entries.joinToString(SEP) { fmtScore(it) },
+                                                    softWrap = false,
+                                                    maxLines = 1,
+                                                    style = body,
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .horizontalScroll(rememberScrollState())
+                                                        .padding(bottom = 6.dp)
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                                 if (listOnly) TextButton(onClick = {
