@@ -95,6 +95,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
@@ -848,6 +849,15 @@ private fun GradeSumScreen(
     }
     // camera tapped with no student name: the name box's hint turns white (0 = normal; each tap restarts the timer)
     var nameWarn by remember { mutableIntStateOf(0) }
+    // the white hint blinks once on every such tap (fades out and back in)
+    val nameBlink = remember { androidx.compose.animation.core.Animatable(1f) }
+    LaunchedEffect(nameWarn) {
+        if (nameWarn > 0) {
+            nameBlink.snapTo(1f)
+            nameBlink.animateTo(0.1f, androidx.compose.animation.core.tween(160))
+            nameBlink.animateTo(1f, androidx.compose.animation.core.tween(160))
+        }
+    }
     LaunchedEffect(nameWarn) {
         if (nameWarn > 0) {
             delay(6000)
@@ -1423,6 +1433,7 @@ private fun GradeSumScreen(
                         if (sheet.student.isEmpty()) {
                             Text(
                                 text = "نام دانش‌آموز رو بنویس...",
+                                modifier = Modifier.alpha(nameBlink.value),
                                 color = if (nameWarn > 0) Color.White else sumText.copy(alpha = 0.5f),
                                 // nameStyle carries its own color, so the hint color has to replace it
                                 style = nameStyle.copy(color = if (nameWarn > 0) Color.White else sumText.copy(alpha = 0.5f))
