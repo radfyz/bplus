@@ -327,8 +327,32 @@ private fun parseSpokenScores(raw: String, maxPoints: Int): List<Int> {
         "دهم" -> v * 10
         else -> null
     }
+    // "یک و هفتاد و پنج" = 1.75: after a whole score, "و <number>" that is too big to be a score
+    // (above maxPoints, below 100) is its decimal part. Returns (value, tokens used) or null.
+    fun decimalTail(idx: Int): Pair<Int, Int>? {
+        if (idx < 2 || toks[idx - 1] != "و" || out.isEmpty() || out.last() % 100 != 0) return null
+        val prev = toks[idx - 2]
+        if (!(prev in SPOKEN_UNITS || prev in SPOKEN_TENS || prev.all { it.isDigit() })) return null
+        val w0 = toks[idx]
+        var v: Int
+        var used = 1
+        if (w0.all { it.isDigit() } && w0.length in 1..2) {
+            v = w0.toInt()
+        } else if (w0 in SPOKEN_TENS && SPOKEN_TENS.getValue(w0) in 20..90) {
+            v = SPOKEN_TENS.getValue(w0)
+            val u = if (idx + 2 < toks.size && toks[idx + 1] == "و") SPOKEN_UNITS[toks[idx + 2]] else null
+            if (u != null && u in 1..9) { v += u; used = 3 }
+        } else return null
+        return if (v > maxPoints && v < 100) Pair(v, used) else null
+    }
     while (i < toks.size) {
         val w = toks[i]
+        val dec = decimalTail(i)
+        if (dec != null) {
+            out[out.lastIndex] = out.last() + dec.first
+            i += dec.second
+            continue
+        }
         when {
             PLAIN_NUMBER.matches(w) && w.all { it.isDigit() } && w.length <= 3 && fracUnit(i + 1, w.toInt()) != null -> {
                 put(fracUnit(i + 1, w.toInt())!!, i)
@@ -417,6 +441,8 @@ private fun parseSpokenScores(raw: String, maxPoints: Int): List<Int> {
 // "هفتادوپنج" -> ["هفتاد", "و", "پنج"]: speech engines sometimes write the "و" glued to the words around it.
 private fun splitJoinedAnd(w: String): List<String> {
     if (w.length < 3 || w in SPOKEN_UNITS || w in SPOKEN_TENS) return listOf(w)
+    // "هفتادو": the "و" glued to the end of the word before it
+    if (w.last() == 'و' && (w.dropLast(1) in SPOKEN_UNITS || w.dropLast(1) in SPOKEN_TENS)) return listOf(w.dropLast(1), "و")
     // "بیست‌وپنج": the half-space turned into a space, so the "و" arrives glued to the front of "پنج"
     if (w[0] == 'و' && (w.substring(1) in SPOKEN_UNITS || w.substring(1) in SPOKEN_TENS)) return listOf("و", w.substring(1))
     for (k in 1 until w.length - 1) {
