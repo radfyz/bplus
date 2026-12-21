@@ -68,6 +68,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -816,6 +817,8 @@ private fun GradeSumScreen(
     // (sheet, saved paper) while a saved paper is being edited on the main screen: "save" puts it back in its place
     var editing by remember { mutableStateOf<Pair<Int, Mem>?>(null) }
     var showPhotos by remember { mutableStateOf(false) }
+    // message above the camera icon while the total is still zero
+    var cameraHint by remember { mutableStateOf(false) }
     var pendingPhoto by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingCur by rememberSaveable { mutableStateOf(0) }
     val takePhoto = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { taken ->
@@ -921,7 +924,7 @@ private fun GradeSumScreen(
     fun startCamera() {
         // no score typed yet (total is zero): a picture needs scores first
         if (sheet.entries.isEmpty()) {
-            appToast(context, "ابتدا نمره‌ها را وارد کنید...")
+            cameraHint = true
             return
         }
         // once the name box is on screen (a score is typed), the name must be filled in before a picture
@@ -1032,6 +1035,16 @@ private fun GradeSumScreen(
 
     // The X in the lists: the item is gone at once. If it is the one selected now, it is unselected too.
     fun forgetName(f: Int, v: String) {
+        if (f == 2 && v.isEmpty()) {
+            // the unnamed exam only exists through its papers: they are removed (with the restore bar)
+            val gone = memory.withIndex().filter { it.value.school == school && it.value.cls == cls && it.value.exam.isBlank() }
+            if (gone.isNotEmpty()) {
+                gone.asReversed().forEach { memory.removeAt(it.index) }
+                memUndo = MemUndo(gone.map { it.index to it.value }, null, null, "برگه‌های بدون نام پاک شد")
+            }
+            if (exam.isEmpty()) memMark = null
+            return
+        }
         removeSaved(f, v)
         when (f) {
             0 -> if (school == v) { school = ""; cls = ""; exam = ""; memMark = null }
@@ -1367,15 +1380,33 @@ private fun GradeSumScreen(
                     )
                 }
             }
-            Box(
-                modifier = Modifier
-                    .size(48.dp)
-                    .clip(ButtonShape)
-                    .background(ButtonFill)
-                    .clickableNoRipple { startCamera() },
-                contentAlignment = Alignment.Center
-            ) {
-                CameraIcon(color = Ink, modifier = Modifier.size(26.dp))
+            Column(horizontalAlignment = Alignment.End) {
+                // shown for a few seconds, left aligned above the camera; takes no width so the total keeps its room
+                if (cameraHint && sheet.entries.isEmpty()) {
+                    LaunchedEffect(Unit) {
+                        delay(3000)
+                        cameraHint = false
+                    }
+                    Box(modifier = Modifier.width(0.dp).wrapContentWidth(Alignment.End, unbounded = true)) {
+                        Text(
+                            text = "ابتدا نمره‌ها را وارد کنید...",
+                            color = sumText.copy(alpha = 0.75f),
+                            softWrap = false,
+                            maxLines = 1,
+                            style = TextStyle(fontFamily = AppFont, fontSize = (LocalTextSize.current * 0.65f).sp, fontWeight = FontWeight.Bold)
+                        )
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(ButtonShape)
+                        .background(ButtonFill)
+                        .clickableNoRipple { startCamera() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    CameraIcon(color = Ink, modifier = Modifier.size(26.dp))
+                }
             }
         }
 
@@ -2524,14 +2555,11 @@ private fun NameDialog(
                                     Text(
                                         text = "✕",
                                         style = body,
-                                        color = if (s.isEmpty()) Color.Transparent else Color.Unspecified,
                                         modifier = Modifier
                                             .clickableNoRipple {
-                                                if (s.isNotEmpty()) {
-                                                    onRemoveSaved?.invoke(s)
-                                                    // the removed name must not stay in the box (confirm would add it back)
-                                                    if (text.trim() == s) text = ""
-                                                }
+                                                onRemoveSaved?.invoke(s)
+                                                // the removed name must not stay in the box (confirm would add it back)
+                                                if (text.trim() == s) text = ""
                                             }
                                             .padding(8.dp)
                                     )
@@ -2772,7 +2800,7 @@ private fun JalaliDateDialog(initial: String, onDismiss: () -> Unit, onConfirm: 
                         onDown = { d = if (day <= 1) maxDay else day - 1 }
                     )
                 }
-                DialogTextButton(modifier = Modifier.align(Alignment.Start), onClick = {
+                DialogTextButton(modifier = Modifier.align(Alignment.CenterHorizontally), onClick = {
                     y = today.first
                     m = today.second
                     d = today.third
