@@ -147,6 +147,7 @@ private val ChipBorder = Color(0xFF2A2A2A)    // outline of a score chip
 private val ButtonFill = Color(0xFF313131)    // every button: same grey as the Sonnet pill, no outline
 private val AccentPink = Color(0xFFD946A0)    // outline of the "add to memory" button and the selected option in settings
 private val AccentGreen = Color(0xFF34D399)   // outline of the "average" button
+private val AccentBlue = Color(0xFF60A5FA)    // exam names in the memory page
 private val AccentSoft = Color(0xFFF08CC8)    // accent text
 private val ClearText = Color(0xFFFF8A9B)     // "new sheet" text
 private val BarGray = Color(0xFF5A5A5A)       // chart bars
@@ -888,7 +889,7 @@ private fun GradeSumScreen(
     fun startCamera() {
         // no score typed yet (total is zero): a picture needs scores first
         if (sheet.entries.isEmpty()) {
-            appToast(context, "ابتدا نمره(ها) را وارد کنید")
+            appToast(context, "ابتدا نمره‌ها را وارد کنید...")
             return
         }
         // once the name box is on screen (a score is typed), the name must be filled in before a picture
@@ -1225,9 +1226,9 @@ private fun GradeSumScreen(
         // The student's name: asked for as soon as the first score is typed (kept with the paper).
         if (sheet.entries.isNotEmpty()) {
             val nameStyle = TextStyle(
-                fontFamily = AppFont,
+                fontFamily = HelpFont,
                 fontSize = (LocalTextSize.current * 0.8f).sp,
-                fontWeight = FontWeight.Normal,
+                fontWeight = FontWeight.Light,
                 color = sumText
             )
             Box(
@@ -2331,7 +2332,7 @@ private fun NameDialog(
     var focused by remember { mutableStateOf(false) }
     val hintContent: (@Composable () -> Unit)? =
         if (!focused && text.isEmpty() && addHint != null) {
-            @Composable { Text(addHint, style = body, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            @Composable { Text(addHint, style = body.copy(fontFamily = HelpFont), color = MaterialTheme.colorScheme.onSurfaceVariant) }
         } else null
     val cancelButton: @Composable () -> Unit = { TextButton(onClick = onDismiss) { Text("لغو", style = body) } }
     val dismissContent: (@Composable () -> Unit)? = if (swapButtons) null else cancelButton
@@ -2352,7 +2353,7 @@ private fun NameDialog(
                     value = text,
                     onValueChange = { text = it.take(limit) },
                     singleLine = true,
-                    textStyle = body.copy(fontWeight = FontWeight.Normal),
+                    textStyle = body.copy(fontFamily = HelpFont, fontWeight = FontWeight.Light),
                     modifier = Modifier.onFocusChanged { focused = it.isFocused },
                     placeholder = hintContent
                 )
@@ -2608,7 +2609,7 @@ private fun KeyDialog(
                     singleLine = true,
                     isError = error,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    textStyle = body.copy(fontWeight = FontWeight.Normal)
+                    textStyle = body.copy(fontFamily = HelpFont, fontWeight = FontWeight.Light)
                 )
                 Text(
                     text = if (error) "عددی بین ۰٫۰۱ و ۹٫۹۹ وارد کن" else "فقط همین دکمه عوض می‌شه (تا ۹٫۹۹).",
@@ -2752,6 +2753,7 @@ private fun MemoryDialog(
                                     ) {
                                         Text(
                                             text = groupTitle(g, g == sel),
+                                            color = AccentBlue,
                                             style = body,
                                             maxLines = 1,
                                             softWrap = false,
@@ -2951,7 +2953,7 @@ private fun ScoreDialog(initial: Int, onDismiss: () -> Unit, onConfirm: (Int) ->
                     singleLine = true,
                     isError = error,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    textStyle = body.copy(fontWeight = FontWeight.Normal)
+                    textStyle = body.copy(fontFamily = HelpFont, fontWeight = FontWeight.Light)
                 )
                 if (error) {
                     Text("عددی بین ۰ و ۱۰۰۰ وارد کن", color = MaterialTheme.colorScheme.error, style = body)
