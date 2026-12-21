@@ -270,7 +270,7 @@ private fun Text(
         text = if (ownFont) AnnotatedString(text) else withBoldNumbers(text),
         modifier = modifier,
         color = color,
-        textAlign = textAlign,
+        textAlign = textAlign ?: if (LocalInDialog.current) TextAlign.Right else null,
         overflow = overflow,
         softWrap = softWrap,
         maxLines = maxLines,
@@ -293,6 +293,7 @@ private fun sizeFactor(level: Int): Float = when (level) { 0 -> 0.8f; 1 -> 0.9f;
 // Level of the small windows (dialogs). They are separate windows, so every dialog
 // reads it from here and shrinks its own text with it.
 private val LocalDialogLevel = compositionLocalOf { 2 }
+private val LocalInDialog = compositionLocalOf { false }
 
 // Same as AlertDialog, but everything inside it is drawn at the chosen dialog text size.
 @Composable
@@ -307,13 +308,27 @@ private fun AppDialog(
 ) {
     val factor = sizeFactor(LocalDialogLevel.current)
     val base = LocalTextSize.current
+    // every slot gets the dialog text size, and its text is aligned right
+    val slot: @Composable (@Composable () -> Unit) -> Unit = { content ->
+        CompositionLocalProvider(
+            LocalTextSize provides base * factor,
+            LocalInDialog provides true
+        ) { content() }
+    }
     AlertDialog(
         onDismissRequest = onDismissRequest,
-        confirmButton = { CompositionLocalProvider(LocalTextSize provides base * factor) { confirmButton() } },
+        // both buttons in one full-width row, starting from the right (the start side in RTL)
+        confirmButton = {
+            slot {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Start) {
+                    dismissButton?.invoke()
+                    confirmButton()
+                }
+            }
+        },
         modifier = modifier,
-        dismissButton = dismissButton?.let { d -> { CompositionLocalProvider(LocalTextSize provides base * factor) { d() } } },
-        title = title?.let { t -> { CompositionLocalProvider(LocalTextSize provides base * factor) { t() } } },
-        text = text?.let { t -> { CompositionLocalProvider(LocalTextSize provides base * factor) { t() } } },
+        title = title?.let { t -> { slot(t) } },
+        text = text?.let { t -> { slot(t) } },
         properties = properties
     )
 }
@@ -2737,7 +2752,7 @@ private fun JalaliDateDialog(initial: String, onDismiss: () -> Unit, onConfirm: 
                         onDown = { d = if (day <= 1) maxDay else day - 1 }
                     )
                 }
-                TextButton(onClick = {
+                TextButton(modifier = Modifier.align(Alignment.Start), onClick = {
                     y = today.first
                     m = today.second
                     d = today.third
