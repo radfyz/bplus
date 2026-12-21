@@ -297,6 +297,23 @@ private val LocalInDialog = compositionLocalOf { false }
 
 // Same as AlertDialog, but everything inside it is drawn at the chosen dialog text size.
 @Composable
+private fun DialogTextButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit
+) {
+    Box(
+        modifier = modifier
+            .clickableNoRipple(onClick)
+            .padding(end = 16.dp, top = 12.dp, bottom = 12.dp)
+    ) {
+        CompositionLocalProvider(
+            androidx.compose.material3.LocalContentColor provides MaterialTheme.colorScheme.primary
+        ) { content() }
+    }
+}
+
+@Composable
 private fun AppDialog(
     onDismissRequest: () -> Unit,
     confirmButton: @Composable () -> Unit,
@@ -1751,7 +1768,7 @@ private fun GradeSumScreen(
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showSettings = false }) {
+                DialogTextButton(onClick = { showSettings = false }) {
                     Text("باشه", style = body)
                 }
             }
@@ -1771,7 +1788,7 @@ private fun GradeSumScreen(
                 )
             },
             confirmButton = {
-                TextButton(onClick = { showHelp = false }) {
+                DialogTextButton(onClick = { showHelp = false }) {
                     Text("باشه", style = TextStyle(fontFamily = AppFont, fontSize = LocalTextSize.current.sp, fontWeight = FontWeight.Bold))
                 }
             }
@@ -1786,7 +1803,7 @@ private fun GradeSumScreen(
                 title = { Text("حذف برگه\u0654", style = body) },
                 text = { Text("«${sheets[i].name}» با همه‌ی نمره‌هاش حذف بشه؟", style = body) },
                 confirmButton = {
-                    TextButton(onClick = {
+                    DialogTextButton(onClick = {
                         sheets.removeAt(i)
                         cur = when {
                             cur > i -> cur - 1
@@ -1811,7 +1828,7 @@ private fun GradeSumScreen(
                     }) { Text("حذف", color = if (dark) OverRedDark else OverRed, style = body) }
                 },
                 dismissButton = {
-                    TextButton(onClick = { deleteIdx = null; showSheets = true }) { Text("لغو", style = body) }
+                    DialogTextButton(onClick = { deleteIdx = null; showSheets = true }) { Text("لغو", style = body) }
                 }
             )
         }
@@ -2274,7 +2291,7 @@ private fun PhotosDialog(
                             color = Color.White,
                             style = TextStyle(fontFamily = AppFont, fontSize = (LocalTextSize.current * 0.8f).sp, fontWeight = FontWeight.Bold)
                         )
-                        TextButton(onClick = {
+                        DialogTextButton(onClick = {
                             onRestore(u.first, u.second)
                             undo = null
                         }) {
@@ -2290,7 +2307,7 @@ private fun PhotosDialog(
                     modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                     horizontalArrangement = Arrangement.Start
                 ) {
-                    TextButton(onClick = onDismiss) { Text("بستن", style = body) }
+                    DialogTextButton(onClick = onDismiss) { Text("بستن", style = body) }
                 }
             }
         },
@@ -2386,7 +2403,7 @@ private fun NameDialog(
         if (!focused && text.isEmpty() && addHint != null) {
             @Composable { Text(addHint, style = body.copy(fontFamily = HelpFont), color = MaterialTheme.colorScheme.onSurfaceVariant) }
         } else null
-    val cancelButton: @Composable () -> Unit = { TextButton(onClick = onDismiss) { Text("لغو", style = body) } }
+    val cancelButton: @Composable () -> Unit = { DialogTextButton(onClick = onDismiss) { Text("لغو", style = body) } }
     val dismissContent: (@Composable () -> Unit)? = if (swapButtons) null else cancelButton
     var nameMissing by remember { mutableStateOf(false) }
     val confirm = {
@@ -2464,7 +2481,7 @@ private fun NameDialog(
                 }
                 if (addLabel != null && onAdd != null) {
                     // saves the typed name to the list below
-                    TextButton(onClick = {
+                    DialogTextButton(onClick = {
                         val name = text.trim()
                         if (name.isNotEmpty()) {
                             if (dateTouched) onDate?.invoke(name, date)
@@ -2504,14 +2521,17 @@ private fun NameDialog(
                                                 .padding(8.dp)
                                         )
                                     }
-                                    if (s.isNotEmpty()) Text(
+                                    Text(
                                         text = "✕",
                                         style = body,
+                                        color = if (s.isEmpty()) Color.Transparent else Color.Unspecified,
                                         modifier = Modifier
                                             .clickableNoRipple {
-                                                onRemoveSaved?.invoke(s)
-                                                // the removed name must not stay in the box (confirm would add it back)
-                                                if (text.trim() == s) text = ""
+                                                if (s.isNotEmpty()) {
+                                                    onRemoveSaved?.invoke(s)
+                                                    // the removed name must not stay in the box (confirm would add it back)
+                                                    if (text.trim() == s) text = ""
+                                                }
                                             }
                                             .padding(8.dp)
                                     )
@@ -2526,14 +2546,14 @@ private fun NameDialog(
                         modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                         horizontalArrangement = Arrangement.spacedBy(39.dp)
                     ) {
-                        TextButton(onClick = onDismiss) { Text("لغو", style = body) }
-                        TextButton(onClick = confirm) { Text("تأیید", style = body) }
+                        DialogTextButton(onClick = onDismiss) { Text("لغو", style = body) }
+                        DialogTextButton(onClick = confirm) { Text("تأیید", style = body) }
                     }
                 }
             }
         },
         confirmButton = {
-            if (!swapButtons) TextButton(onClick = confirm) { Text("تأیید", style = body) }
+            if (!swapButtons) DialogTextButton(onClick = confirm) { Text("تأیید", style = body) }
         },
         dismissButton = dismissContent
     )
@@ -2680,8 +2700,8 @@ private fun ExamInlineEditor(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(39.dp)
         ) {
-            TextButton(onClick = onCancel) { Text("لغو", style = body) }
-            TextButton(onClick = { onConfirm(text.trim(), if (dateTouched) date else null) }) { Text("تأیید", style = body) }
+            DialogTextButton(onClick = onCancel) { Text("لغو", style = body) }
+            DialogTextButton(onClick = { onConfirm(text.trim(), if (dateTouched) date else null) }) { Text("تأیید", style = body) }
         }
     }
     if (showPicker) {
@@ -2752,7 +2772,7 @@ private fun JalaliDateDialog(initial: String, onDismiss: () -> Unit, onConfirm: 
                         onDown = { d = if (day <= 1) maxDay else day - 1 }
                     )
                 }
-                TextButton(modifier = Modifier.align(Alignment.Start), onClick = {
+                DialogTextButton(modifier = Modifier.align(Alignment.Start), onClick = {
                     y = today.first
                     m = today.second
                     d = today.third
@@ -2760,12 +2780,12 @@ private fun JalaliDateDialog(initial: String, onDismiss: () -> Unit, onConfirm: 
             }
         },
         confirmButton = {
-            TextButton(onClick = {
+            DialogTextButton(onClick = {
                 onConfirm(String.format(Locale.US, "%04d/%02d/%02d", y, m, day))
             }) { Text("تأیید", style = body) }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("لغو", style = body) }
+            DialogTextButton(onClick = onDismiss) { Text("لغو", style = body) }
         }
     )
 }
@@ -2800,19 +2820,19 @@ private fun SheetsDialog(
                                 .clickableNoRipple { onSelect(i) }
                                 .padding(vertical = 12.dp)
                         )
-                        TextButton(onClick = { onRename(i) }) { Text("ویرایش", style = small) }
+                        DialogTextButton(onClick = { onRename(i) }) { Text("ویرایش", style = small) }
                         if (sheets.size > 1) {
-                            TextButton(onClick = { onDelete(i) }) { Text("حذف", style = small) }
+                            DialogTextButton(onClick = { onDelete(i) }) { Text("حذف", style = small) }
                         }
                     }
                 }
             }
         },
         confirmButton = {
-            TextButton(onClick = onAdd) { Text("برگه\u0654 جدید", style = body) }
+            DialogTextButton(onClick = onAdd) { Text("برگه\u0654 جدید", style = body) }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("بستن", style = body) }
+            DialogTextButton(onClick = onDismiss) { Text("بستن", style = body) }
         }
     )
 }
@@ -2856,13 +2876,13 @@ private fun KeyDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = {
+            DialogTextButton(onClick = {
                 val v = parseKey(text)
                 if (v == null) error = true else onSave(v)
             }) { Text("تأیید", style = body) }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("لغو", style = body) }
+            DialogTextButton(onClick = onDismiss) { Text("لغو", style = body) }
         }
     )
 }
@@ -3035,7 +3055,7 @@ private fun MemoryDialog(
                                                         softWrap = false,
                                                         modifier = Modifier
                                                             .clickableNoRipple { editGroup = g; delGroup = null }
-                                                            .padding(horizontal = 8.dp, vertical = 2.dp)
+                                                            .padding(end = 8.dp, top = 2.dp, bottom = 2.dp)
                                                     )
                                                     // Vazir draws "حذف" about 0.165 em higher than "ویرایش": moved down to the same line
                                                     val ts = LocalTextSize.current
@@ -3057,7 +3077,7 @@ private fun MemoryDialog(
                                                                     delGroup = g
                                                                 }
                                                             }
-                                                            .padding(horizontal = 8.dp, vertical = 2.dp)
+                                                            .padding(end = 8.dp, top = 2.dp, bottom = 2.dp)
                                                     )
                                                 }
                                             }
@@ -3118,13 +3138,13 @@ private fun MemoryDialog(
                                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                         modifier = Modifier
                                                             .clickableNoRipple { viewIdx = iv.index }
-                                                            .padding(horizontal = 8.dp, vertical = 6.dp)
+                                                            .padding(end = 8.dp, top = 6.dp, bottom = 6.dp)
                                                             .size(eyeSize)
                                                     )
                                                 }
                                             }
-                                            TextButton(onClick = { editIdx = iv.index }) { Text("ویرایش", style = body) }
-                                            TextButton(onClick = {
+                                            DialogTextButton(onClick = { editIdx = iv.index }) { Text("ویرایش", style = body) }
+                                            DialogTextButton(onClick = {
                                                 openIdx = null
                                                 redEntry = null
                                                 onDelete(iv.index)
@@ -3175,7 +3195,7 @@ private fun MemoryDialog(
                                         }
                                     }
                                 }
-                                if (listOnly) TextButton(onClick = {
+                                if (listOnly) DialogTextButton(onClick = {
                                     if (confirmDelete) {
                                         onDeleteGroup(sel)
                                         confirmDelete = false
@@ -3216,7 +3236,7 @@ private fun MemoryDialog(
                             modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                             horizontalArrangement = Arrangement.Start
                         ) {
-                            TextButton(onClick = onDismiss) { Text("بستن", style = body) }
+                            DialogTextButton(onClick = onDismiss) { Text("بستن", style = body) }
                         }
                     }
                 }
@@ -3293,13 +3313,13 @@ private fun ScoreDialog(initial: Int, onDismiss: () -> Unit, onConfirm: (Int) ->
             }
         },
         confirmButton = {
-            TextButton(onClick = {
+            DialogTextButton(onClick = {
                 val v = parseScore(text)
                 if (v == null) error = true else onConfirm(v)
             }) { Text("تأیید", style = body) }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("لغو", style = body) }
+            DialogTextButton(onClick = onDismiss) { Text("لغو", style = body) }
         }
     )
 }
