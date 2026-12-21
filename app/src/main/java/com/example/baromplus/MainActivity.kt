@@ -734,6 +734,8 @@ private fun GradeSumScreen(
     val scope = rememberCoroutineScope()
     var clearedPhotos by remember { mutableStateOf<List<String>>(emptyList()) }
     var clearedStudent by remember { mutableStateOf("") }
+    // (sheet, saved paper) while a saved paper is being edited on the main screen: "save" puts it back in its place
+    var editing by remember { mutableStateOf<Pair<Int, Mem>?>(null) }
     var showPhotos by remember { mutableStateOf(false) }
     var pendingPhoto by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingCur by rememberSaveable { mutableStateOf(0) }
@@ -797,6 +799,11 @@ private fun GradeSumScreen(
             .collect { snap -> withContext(Dispatchers.IO + NonCancellable) { snapToDb(db, snap) } }
     }
 
+    // the edit of a saved paper ends when its scores are all gone
+    LaunchedEffect(sheets[cur].entries.isEmpty(), cur) {
+        if (sheets[cur].entries.isEmpty() && editing?.first == cur) editing = null
+    }
+
     // pictures that no sheet and no saved paper uses any more are removed (only old ones, so a picture being taken is safe)
     LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) {
@@ -855,6 +862,26 @@ private fun GradeSumScreen(
             f.delete()
             Toast.makeText(context, "دوربین پیدا نشد", Toast.LENGTH_SHORT).show()
         }
+    }
+
+    // Brings the typed scores of a saved paper to the main screen. The paper stays in the memory until it is saved again.
+    fun editInMain(idx: Int) {
+        val m = memory.getOrNull(idx) ?: return
+        if (m.entries.isEmpty()) return
+        if (sheet.entries.isEmpty() && sheet.photos.isEmpty()) {
+            update { it.copy(entries = m.entries, photos = m.photos, student = m.student) }
+        } else {
+            // the sheet in use keeps its scores: the paper opens on a new sheet
+            sheets.add(Sheet(defaultSheetName(sheets.size + 1), m.entries, DEFAULT_MAX, m.photos, m.student))
+            cur = sheets.lastIndex
+        }
+        cls = m.cls
+        exam = m.exam
+        cleared = null
+        memMark = null
+        editing = cur to m
+        showMemory = false
+        Toast.makeText(context, "نمره‌ها در صفحه اصلی‌اند؛ بعد از ویرایش «ذخیره ویرایش» را بزن", Toast.LENGTH_LONG).show()
     }
 
     fun clearAll() {
@@ -1268,7 +1295,7 @@ private fun GradeSumScreen(
             // after adding, the sheet is empty and the same button shows the memory
             val added = memory.isNotEmpty() && memMark != null && memMark == (cur to sheet.entries)
             PillButton(
-                text = if (added) "نمایش حافظه" else "افزودن به حافظه",
+                text = if (added) "نمایش حافظه" else if (editing?.first == cur && sheet.entries.isNotEmpty()) "ذخیره ویرایش" else "افزودن به حافظه",
                 modifier = Modifier.weight(1.8f),
                 background = ButtonFill,
                 outline = AccentPink
@@ -1280,7 +1307,16 @@ private fun GradeSumScreen(
                     Toast.makeText(context, "اول نمره وارد کن", Toast.LENGTH_SHORT).show()
                 } else {
                     buzzer.tap()
-                    memory.add(Mem(school, cls, exam, total, sheet.entries, sheet.photos, sheet.student.trim()))
+                    val ed = editing?.takeIf { it.first == cur }
+                    if (ed != null) {
+                        // an edited paper goes back to the place it came from
+                        val updated = ed.second.copy(score = total, entries = sheet.entries, photos = sheet.photos, student = sheet.student.trim())
+                        val at = memory.indexOf(ed.second)
+                        if (at >= 0) memory[at] = updated else memory.add(updated)
+                        editing = null
+                    } else {
+                        memory.add(Mem(school, cls, exam, total, sheet.entries, sheet.photos, sheet.student.trim()))
+                    }
                     // the total is zero again and all entered scores are cleared
                     cleared = null
                     update { it.copy(entries = emptyList(), photos = emptyList(), student = "") }
@@ -1452,13 +1488,16 @@ private fun GradeSumScreen(
         )
     }
 
-    if (showPhotos && sheet.photos.isNotEmpty()) {
+    if (showPhotos) {
         PhotosDialog(
             names = sheet.photos,
-            onDelete = { n ->
-                if (sheet.photos.size <= 1) showPhotos = false
-                update { it.copy(photos = it.photos - n) }
-                photoFile(context, n).delete()
+            onRemove = { n -> update { it.copy(photos = it.photos - n) } },
+            onRestore = { i, n ->
+                update { sh ->
+                    val l = sh.photos.toMutableList()
+                    l.add(i.coerceIn(0, l.size), n)
+                    sh.copy(photos = l)
+                }
             },
             onDismiss = { showPhotos = false }
         )
@@ -1498,6 +1537,11 @@ private fun GradeSumScreen(
                 }
             },
             onBuzz = { buzzer.strong() },
+            onEditInMain = { idx -> editInMain(idx) },
+            onPhotosChange = { idx, f ->
+                val m = memory.getOrNull(idx)
+                if (m != null) memory[idx] = m.copy(photos = f(m.photos))
+            },
             onDeleteGroup = { k ->
                 val key = Triple(school, k.first, k.second)
                 val date = examDates[key]
@@ -1652,6 +1696,13 @@ private fun GradeSumScreen(
                                 c.first == i -> null
                                 c.first > i -> (c.first - 1) to c.second
                                 else -> c
+                            }
+                        }
+                        editing = editing?.let { e ->
+                            when {
+                                e.first == i -> null
+                                e.first > i -> (e.first - 1) to e.second
+                                else -> e
                             }
                         }
                         deleteIdx = null
@@ -2041,10 +2092,28 @@ private fun PhotoImage(file: java.io.File) {
     }
 }
 
-// The pictures of one paper, one under the other (scroll to see all). With onDelete each one gets a delete button.
+// The pictures of one paper, one under the other (scroll to see all). The cross in the top-left corner of a picture
+// removes it; the restore bar stays in this window for 6 seconds. (The file itself is cleaned up later, when nothing uses it.)
 @Composable
-private fun PhotosDialog(names: List<String>, onDelete: ((String) -> Unit)?, onDismiss: () -> Unit) {
+private fun PhotosDialog(
+    names: List<String>,
+    onRemove: (String) -> Unit,
+    onRestore: (Int, String) -> Unit,
+    onDismiss: () -> Unit
+) {
     val context = LocalContext.current
+    // (old position, file name) of the picture that was removed last
+    var undo by remember { mutableStateOf<Pair<Int, String>?>(null) }
+    LaunchedEffect(undo) {
+        if (undo != null) {
+            delay(6000)
+            undo = null
+        }
+    }
+    // nothing left to show and nothing to restore: the window closes
+    LaunchedEffect(names.isEmpty(), undo == null) {
+        if (names.isEmpty() && undo == null) onDismiss()
+    }
     AppDialog(
         modifier = Modifier.fillMaxWidth(0.94f),
         properties = DialogProperties(usePlatformDefaultWidth = false),
@@ -2060,11 +2129,59 @@ private fun PhotosDialog(names: List<String>, onDelete: ((String) -> Unit)?, onD
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     names.forEach { n ->
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            PhotoImage(photoFile(context, n))
-                            if (onDelete != null) {
-                                TextButton(onClick = { onDelete(n) }) { Text("حذف این عکس", style = body) }
+                        // left-to-right inside, so the cross is always in the top-left corner of the picture
+                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                            Box(modifier = Modifier.fillMaxWidth()) {
+                                PhotoImage(photoFile(context, n))
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopStart)
+                                        .padding(8.dp)
+                                        .size(36.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0x99000000))
+                                        .clickableNoRipple {
+                                            undo = names.indexOf(n) to n
+                                            onRemove(n)
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "✕",
+                                        color = Color.White,
+                                        style = TextStyle(fontFamily = AppFont, fontSize = (LocalTextSize.current * 0.8f).sp, fontWeight = FontWeight.Bold)
+                                    )
+                                }
                             }
+                        }
+                    }
+                }
+                val u = undo
+                if (u != null) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 8.dp)
+                            .clip(RoundedCornerShape(ButtonRadius))
+                            .background(Color(0xFF262626))
+                            .padding(start = 14.dp, end = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "عکس پاک شد",
+                            color = Color.White,
+                            style = TextStyle(fontFamily = AppFont, fontSize = (LocalTextSize.current * 0.8f).sp, fontWeight = FontWeight.Bold)
+                        )
+                        TextButton(onClick = {
+                            onRestore(u.first, u.second)
+                            undo = null
+                        }) {
+                            Text(
+                                text = "بازگردانی",
+                                color = AccentSoft,
+                                style = TextStyle(fontFamily = AppFont, fontSize = (LocalTextSize.current * 0.8f).sp, fontWeight = FontWeight.Bold)
+                            )
                         }
                     }
                 }
@@ -2477,6 +2594,8 @@ private fun MemoryDialog(
     onDelete: (Int) -> Unit,
     onDeleteEntry: (Int, Int) -> Unit,
     onBuzz: () -> Unit,
+    onEditInMain: (Int) -> Unit,
+    onPhotosChange: (Int, (List<String>) -> List<String>) -> Unit,
     onDeleteGroup: (Pair<String, String>) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -2493,7 +2612,7 @@ private fun MemoryDialog(
     // the paper whose typed scores are open under it
     var openIdx by remember { mutableStateOf<Int?>(null) }
     // the pictures of a paper (opened with its eye)
-    var viewPhotos by remember { mutableStateOf<List<String>?>(null) }
+    var viewIdx by remember { mutableStateOf<Int?>(null) }
     // a typed score that was long-pressed: (paper index, score index). It turns red, then is deleted.
     var redEntry by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     LaunchedEffect(redEntry) {
@@ -2623,7 +2742,7 @@ private fun MemoryDialog(
                                                     EyeIcon(
                                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                         modifier = Modifier
-                                                            .clickableNoRipple { viewPhotos = iv.value.photos }
+                                                            .clickableNoRipple { viewIdx = iv.index }
                                                             .padding(horizontal = 8.dp, vertical = 6.dp)
                                                             .size(eyeSize)
                                                     )
@@ -2736,6 +2855,11 @@ private fun MemoryDialog(
             ScoreDialog(
                 initial = current.score,
                 onDismiss = { editIdx = null },
+                // only papers whose typed scores were saved can be edited on the main screen
+                onEditInMain = if (current.entries.isNotEmpty()) ({
+                    editIdx = null
+                    onEditInMain(idx)
+                }) else null,
                 onConfirm = { v ->
                     onEdit(idx, v)
                     editIdx = null
@@ -2744,13 +2868,21 @@ private fun MemoryDialog(
         }
     }
 
-    viewPhotos?.let { names ->
-        PhotosDialog(names = names, onDelete = null, onDismiss = { viewPhotos = null })
+    viewIdx?.let { idx ->
+        val shownPhotos = memory.getOrNull(idx)?.photos
+        if (shownPhotos != null) {
+            PhotosDialog(
+                names = shownPhotos,
+                onRemove = { n -> onPhotosChange(idx) { l -> l - n } },
+                onRestore = { i, n -> onPhotosChange(idx) { l -> l.toMutableList().also { x -> x.add(i.coerceIn(0, x.size), n) } } },
+                onDismiss = { viewIdx = null }
+            )
+        }
     }
 }
 
 @Composable
-private fun ScoreDialog(initial: Int, onDismiss: () -> Unit, onConfirm: (Int) -> Unit) {
+private fun ScoreDialog(initial: Int, onDismiss: () -> Unit, onConfirm: (Int) -> Unit, onEditInMain: (() -> Unit)? = null) {
     var text by remember { mutableStateOf(plainTotal(initial)) }
     var error by remember { mutableStateOf(false) }
     val body = TextStyle(fontFamily = AppFont, fontSize = LocalTextSize.current.sp, fontWeight = FontWeight.Bold)
@@ -2770,6 +2902,17 @@ private fun ScoreDialog(initial: Int, onDismiss: () -> Unit, onConfirm: (Int) ->
                 )
                 if (error) {
                     Text("عددی بین ۰ و ۱۰۰۰ وارد کن", color = MaterialTheme.colorScheme.error, style = body)
+                }
+                // opens the typed scores of this paper on the main screen, to edit them there
+                if (onEditInMain != null) {
+                    Text(
+                        text = "ویرایش در صفحه اصلی",
+                        color = MaterialTheme.colorScheme.primary,
+                        style = body,
+                        modifier = Modifier
+                            .clickableNoRipple { onEditInMain() }
+                            .padding(vertical = 6.dp)
+                    )
                 }
             }
         },
