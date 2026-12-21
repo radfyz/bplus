@@ -34,6 +34,11 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathFillType
+import android.app.Activity
+import android.speech.RecognizerIntent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.shape.CircleShape
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
@@ -281,6 +286,91 @@ private fun parseCenti(raw: String, maxValue: Double): Int? {
 
 // Keys are limited to 9.99 so a row of five scores always fits on one line.
 private fun parseKey(raw: String): Int? = parseCenti(raw, 9.99)
+
+// ---------- voice entry ----------
+private val SPOKEN_UNITS = mapOf(
+    "صفر" to 0, "یک" to 1, "دو" to 2, "سه" to 3, "چهار" to 4, "پنج" to 5, "شش" to 6, "شیش" to 6,
+    "هفت" to 7, "هشت" to 8, "نه" to 9, "ده" to 10, "یازده" to 11, "دوازده" to 12, "سیزده" to 13,
+    "چهارده" to 14, "پانزده" to 15, "پونزده" to 15, "شانزده" to 16, "شونزده" to 16,
+    "هفده" to 17, "هیفده" to 17, "هجده" to 18, "هیجده" to 18, "نوزده" to 19
+)
+private val SPOKEN_TENS = mapOf(
+    "بیست" to 20, "سی" to 30, "چهل" to 40, "پنجاه" to 50, "شصت" to 60, "هفتاد" to 70, "هشتاد" to 80, "نود" to 90, "صد" to 100
+)
+private val PLAIN_NUMBER = Regex("^\\d+(\\.\\d+)?$")
+
+// "هفده، پانزده و نیم، 18.25" -> [1700, 1550, 1825] (hundredths). Words and digits both work.
+// "بیست و پنج" is read as 25 only when 25 still fits under maxPoints; otherwise it is two scores, 20 and 5.
+private fun parseSpokenScores(raw: String, maxPoints: Int): List<Int> {
+    var t = raw
+        .replace('ي', 'ی').replace('ك', 'ک').replace('\u200c', ' ')
+        .map { c ->
+            when (c) {
+                in '۰'..'۹' -> '0' + (c - '۰')
+                in '٠'..'٩' -> '0' + (c - '٠')
+                else -> c
+            }
+        }.joinToString("")
+    t = t.replace(Regex("(?<=\\d)[/٫,،](?=\\d)"), ".")
+    t = t.replace(Regex("[^0-9.\\p{L}]+"), " ")
+    val toks = t.split(' ').map { it.trim('.') }.filter { it.isNotEmpty() }
+
+    val out = ArrayList<Int>()
+    var i = 0
+    while (i < toks.size) {
+        val w = toks[i]
+        when {
+            PLAIN_NUMBER.matches(w) -> {
+                val v = w.toDouble()
+                if (v <= 1000.0) out.add(Math.round(v * 100).toInt())
+                i++
+            }
+            w == "ممیز" || w == "اعشار" -> {
+                i++
+                val digits = StringBuilder()
+                while (i < toks.size) {
+                    val d = toks[i]
+                    if (d.all { it.isDigit() }) {
+                        digits.append(d)
+                    } else {
+                        val u = SPOKEN_UNITS[d]
+                        if (u != null && u <= 9) digits.append(u) else break
+                    }
+                    i++
+                }
+                if (digits.isNotEmpty() && out.isNotEmpty()) {
+                    out[out.lastIndex] = out.last() + Math.round(("0.$digits").toDouble() * 100).toInt()
+                }
+            }
+            w == "نیم" || w == "نیمه" -> {
+                if (out.isNotEmpty()) out[out.lastIndex] = out.last() + 50
+                i++
+            }
+            w == "ربع" -> {
+                if (out.isNotEmpty()) out[out.lastIndex] = out.last() + 25
+                i++
+            }
+            w in SPOKEN_TENS -> {
+                var v = SPOKEN_TENS.getValue(w)
+                i++
+                if (v in 20..90 && i + 1 < toks.size && toks[i] == "و") {
+                    val u = SPOKEN_UNITS[toks[i + 1]]
+                    if (u != null && u in 1..9 && v + u <= maxPoints) {
+                        v += u
+                        i += 2
+                    }
+                }
+                out.add(v * 100)
+            }
+            w in SPOKEN_UNITS -> {
+                out.add(SPOKEN_UNITS.getValue(w) * 100)
+                i++
+            }
+            else -> i++ // "و" and any other word just separates
+        }
+    }
+    return out
+}
 
 // ---------- data ----------
 private data class Sheet(val name: String, val entries: List<Int>, val maxQ: Int)
@@ -719,6 +809,24 @@ private fun GradeSumScreen(
         sheets[cur] = f(sheets[cur])
     }
 
+    // Voice entry: the system speech dialog listens (Persian), the scores go straight into the sheet.
+    val speechLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
+        val heard = res.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+        if (res.resultCode != Activity.RESULT_OK || heard.isNullOrEmpty()) return@rememberLauncherForActivityResult
+        val limit = if (sheet.maxQ > 0) sheet.maxQ else DEFAULT_MAX
+        val scores = heard.asSequence().map { parseSpokenScores(it, limit / 100) }.firstOrNull { it.isNotEmpty() }.orEmpty()
+        val ok = scores.filter { it in 1..limit }
+        if (ok.isEmpty()) {
+            Toast.makeText(context, "نمره‌ای نفهمیدم، دوباره بگو", Toast.LENGTH_SHORT).show()
+            return@rememberLauncherForActivityResult
+        }
+        buzzer.tap()
+        cleared = null
+        update { it.copy(entries = it.entries + ok) }
+        val skipped = if (ok.size < scores.size) "\n(${(scores.size - ok.size).toString().toFa()} مورد بیشتر از سقف بود و وارد نشد)" else ""
+        Toast.makeText(context, ok.joinToString(" + ") { fmtTotal(it) } + " وارد شد" + skipped, Toast.LENGTH_LONG).show()
+    }
+
     fun clearAll() {
         buzzer.strong()
         if (sheet.entries.isNotEmpty()) {
@@ -1048,7 +1156,8 @@ private fun GradeSumScreen(
         // Memory: add this total, then the same button shows the memory. Average opens it too.
         Row(
             modifier = Modifier.fillMaxWidth().background(bottomBg).padding(start = 5.dp, end = 5.dp, bottom = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
             // after adding, the sheet is empty and the same button shows the memory
             val added = memory.isNotEmpty() && memMark != null && memMark == (cur to sheet.entries)
@@ -1070,6 +1179,21 @@ private fun GradeSumScreen(
                     cleared = null
                     update { it.copy(entries = emptyList()) }
                     memMark = cur to emptyList()
+                }
+            }
+            VoiceButton {
+                buzzer.tap()
+                val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, "fa-IR")
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "fa-IR")
+                    putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
+                    putExtra(RecognizerIntent.EXTRA_PROMPT, "نمره‌ها را بگو، مثلاً: هفده، پانزده و نیم، بیست")
+                }
+                try {
+                    speechLauncher.launch(intent)
+                } catch (e: ActivityNotFoundException) {
+                    Toast.makeText(context, "تشخیص گفتار روی این گوشی نصب نیست", Toast.LENGTH_LONG).show()
                 }
             }
             PillButton(text = "میانگین", modifier = Modifier.weight(1f), outline = AccentGreen) {
@@ -1582,6 +1706,37 @@ private fun GearIcon(color: Color, modifier: Modifier = Modifier) {
             addOval(Rect(center = c, radius = outer * 0.38f)) // the hole
         }
         drawPath(path, color)
+    }
+}
+
+// Round white button with a sound wave, like the voice button of the Claude app.
+@Composable
+private fun VoiceButton(onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .width(44.dp)
+            .height(44.dp)
+            .clip(CircleShape)
+            .background(Color.White)
+            .clickableNoRipple(onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(modifier = Modifier.width(22.dp).height(20.dp)) {
+            val heights = listOf(0.3f, 0.6f, 1f, 0.6f, 0.3f)
+            val sw = 2.6.dp.toPx()
+            val gap = (size.width - sw * heights.size) / (heights.size - 1)
+            heights.forEachIndexed { k, h ->
+                val x = sw / 2f + k * (sw + gap)
+                val len = size.height * h
+                drawLine(
+                    Color(0xFF0A0A0A),
+                    Offset(x, (size.height - len) / 2f),
+                    Offset(x, (size.height + len) / 2f),
+                    strokeWidth = sw,
+                    cap = androidx.compose.ui.graphics.StrokeCap.Round
+                )
+            }
+        }
     }
 }
 
