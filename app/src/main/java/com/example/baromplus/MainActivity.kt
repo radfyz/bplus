@@ -952,7 +952,11 @@ private fun GradeSumScreen(
     fun savedFor(f: Int): List<String> = when (f) {
         0 -> schools.toList()
         1 -> classes.filter { it.first == school }.map { it.second }
-        else -> exams.filter { it.first == school && it.second == cls }.map { it.third }
+        else -> {
+            val named = exams.filter { it.first == school && it.second == cls }.map { it.third }
+            // an exam without a name (papers saved while no exam was set) is listed too, as the empty name
+            if (memory.any { it.school == school && it.cls == cls && it.exam.isBlank() }) listOf("") + named else named
+        }
     }
 
     fun addSaved(f: Int, v: String) {
@@ -1045,6 +1049,7 @@ private fun GradeSumScreen(
             }
             else -> {
                 exams.swap(Triple(school, cls, old), Triple(school, cls, new))
+                if (Triple(school, cls, new) !in exams) exams.add(Triple(school, cls, new))
                 for (i in memory.indices) {
                     if (memory[i].school == school && memory[i].cls == cls && memory[i].exam == old) {
                         memory[i] = memory[i].copy(exam = new)
@@ -2428,7 +2433,7 @@ private fun NameDialog(
                             saved.forEach { s ->
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Text(
-                                        text = s + savedExtra(s).let { if (it.isEmpty()) "" else " – $it" },
+                                        text = s.ifEmpty { "بدون نام" } + savedExtra(s).let { if (it.isEmpty()) "" else " – $it" },
                                         style = body,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
@@ -2447,7 +2452,7 @@ private fun NameDialog(
                                                 .padding(8.dp)
                                         )
                                     }
-                                    Text(
+                                    if (s.isNotEmpty()) Text(
                                         text = "✕",
                                         style = body,
                                         modifier = Modifier
@@ -2940,8 +2945,9 @@ private fun MemoryDialog(
                                                 }
                                             )
                                         }
-                                        // the papers of the opened exam sit right under it
-                                        if (g == sel) {
+                                    }
+                                }
+
                                 if (listOnly) items.forEachIndexed { k, iv ->
                                     Column(modifier = Modifier.fillMaxWidth()) {
                                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -3025,7 +3031,7 @@ private fun MemoryDialog(
                                 }
                                 if (listOnly) TextButton(onClick = {
                                     if (confirmDelete) {
-                                        onDeleteGroup(g)
+                                        onDeleteGroup(sel)
                                         confirmDelete = false
                                     } else {
                                         confirmDelete = true
@@ -3036,9 +3042,6 @@ private fun MemoryDialog(
                                         color = accent,
                                         style = body
                                     )
-                                }
-                                        }
-                                    }
                                 }
 
                             }
