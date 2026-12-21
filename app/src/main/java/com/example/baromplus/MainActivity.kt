@@ -103,7 +103,11 @@ import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Locale
@@ -295,7 +299,7 @@ private val SPOKEN_UNITS = mapOf(
     "هفده" to 17, "هیفده" to 17, "هجده" to 18, "هیجده" to 18, "نوزده" to 19
 )
 private val SPOKEN_TENS = mapOf(
-    "بیست" to 20, "بیس" to 20, "سی" to 30, "چهل" to 40, "پنجاه" to 50, "شصت" to 60, "هفتاد" to 70, "هشتاد" to 80, "نود" to 90, "صد" to 100
+    "بیست" to 20, "سی" to 30, "چهل" to 40, "پنجاه" to 50, "شصت" to 60, "هفتاد" to 70, "هشتاد" to 80, "نود" to 90, "صد" to 100
 )
 private val PLAIN_NUMBER = Regex("^\\d+(\\.\\d+)?$")
 
@@ -313,32 +317,7 @@ private fun parseSpokenScores(raw: String, maxPoints: Int): List<Int> {
         }.joinToString("")
     t = t.replace(Regex("(?<=\\d)[/٫,،](?=\\d)"), ".")
     t = t.replace(Regex("[^0-9.\\p{L}]+"), " ")
-    val raw0 = t.split(' ').map { it.trim('.') }.filter { it.isNotEmpty() }.flatMap { splitJoinedAnd(it) }
-    // tens + unit (words or digits, with or without "و") that is too big for a score is one number:
-    // "بیست پنج" / "بیس و پنج" / "20 5" / "بیست 5" -> "25" (read as 0.25 below)
-    fun unitOf(x: String): Int? =
-        SPOKEN_UNITS[x]?.takeIf { it in 1..9 } ?: x.takeIf { it.length == 1 && it[0].isDigit() }?.toInt()?.takeIf { it in 1..9 }
-    fun tensOf(x: String): Int? =
-        (SPOKEN_TENS[x] ?: x.takeIf { it.length == 2 && it.all { c -> c.isDigit() } }?.toInt()?.takeIf { it % 10 == 0 })?.takeIf { it in 20..90 }
-    val toks = ArrayList<String>()
-    run {
-        var k = 0
-        while (k < raw0.size) {
-            val tv = tensOf(raw0[k])
-            if (tv != null) {
-                val ui = if (raw0.getOrNull(k + 1) == "و") k + 2 else k + 1
-                val u = raw0.getOrNull(ui)?.let { unitOf(it) }
-                val after = raw0.getOrNull(ui + 1)
-                if (u != null && tv + u > maxPoints && tv + u < 100 && after != "صدم" && after != "دهم") {
-                    toks.add((tv + u).toString())
-                    k = ui + 1
-                    continue
-                }
-            }
-            toks.add(raw0[k])
-            k++
-        }
-    }
+    val toks = t.split(' ').map { it.trim('.') }.filter { it.isNotEmpty() }.flatMap { splitJoinedAnd(it) }
 
     val out = ArrayList<Int>()
     var i = 0
@@ -352,42 +331,15 @@ private fun parseSpokenScores(raw: String, maxPoints: Int): List<Int> {
         "دهم" -> v * 10
         else -> null
     }
-    // "یک و هفتاد و پنج" = 1.75: after a whole score, "و <number>" that is too big to be a score
-    // (above maxPoints, below 100) is its decimal part. Returns (value, tokens used) or null.
-    fun decimalTail(idx: Int): Pair<Int, Int>? {
-        if (idx < 2 || toks[idx - 1] != "و" || out.isEmpty() || out.last() % 100 != 0) return null
-        val prev = toks[idx - 2]
-        if (!(prev in SPOKEN_UNITS || prev in SPOKEN_TENS || prev.all { it.isDigit() })) return null
-        val w0 = toks[idx]
-        var v: Int
-        var used = 1
-        if (w0.all { it.isDigit() } && w0.length in 1..2) {
-            v = w0.toInt()
-        } else if (w0 in SPOKEN_TENS && SPOKEN_TENS.getValue(w0) in 20..90) {
-            v = SPOKEN_TENS.getValue(w0)
-            val ui = if (idx + 1 < toks.size && toks[idx + 1] == "و") idx + 2 else idx + 1
-            val u = if (ui < toks.size) SPOKEN_UNITS[toks[ui]] else null
-            if (u != null && u in 1..9) { v += u; used = ui - idx + 1 }
-        } else return null
-        return if (v > maxPoints && v < 100) Pair(v, used) else null
-    }
     while (i < toks.size) {
         val w = toks[i]
-        val dec = decimalTail(i)
-        if (dec != null) {
-            out[out.lastIndex] = out.last() + dec.first
-            i += dec.second
-            continue
-        }
         when {
             PLAIN_NUMBER.matches(w) && w.all { it.isDigit() } && w.length <= 3 && fracUnit(i + 1, w.toInt()) != null -> {
                 put(fracUnit(i + 1, w.toInt())!!, i)
                 i += 2
             }
             PLAIN_NUMBER.matches(w) -> {
-                if (w.length == 2 && w.all { it.isDigit() } && w[0] != '0' && w.toInt() > maxPoints) {
-                    out.add(w.toInt()) // the engine wrote "25" for "بیست‌پنج": too big for a score, so 0.25
-                } else if (w.all { it.isDigit() } && (w.length > 9 || w.toLong() > maxPoints)) {
+                if (w.all { it.isDigit() } && (w.length > 9 || w.toLong() > maxPoints)) {
                     out.addAll(splitGlued(w, maxPoints)) // "234" heard for "2 3 4"
                 } else {
                     val v = w.toDouble()
@@ -432,28 +384,16 @@ private fun parseSpokenScores(raw: String, maxPoints: Int): List<Int> {
                 var v = SPOKEN_TENS.getValue(w)
                 val start = i
                 i++
-                var asHundredths = false
-                if (v in 20..90 && i < toks.size) {
-                    val glued = toks[i] != "و"
-                    val ui = if (glued) i else i + 1
-                    val u = if (ui < toks.size) SPOKEN_UNITS[toks[ui]] else null
-                    if (u != null && u in 1..9) {
-                        if (!glued && (v + u <= maxPoints || fracUnit(ui + 1, 1) != null)) {
-                            // "بیست و پنج" is one number if it still fits under the cap, or if it is followed by صدم / دهم
-                            v += u
-                            i = ui + 1
-                        } else if (v + u > maxPoints && v + u < 100 && fracUnit(ui + 1, 1) == null) {
-                            // too big to be a score: "بیست و پنج" / "بیست پنج" = 25 hundredths = 0.25
-                            v += u
-                            i = ui + 1
-                            asHundredths = true
-                        }
+                if (v in 20..90 && i + 1 < toks.size && toks[i] == "و") {
+                    val u = SPOKEN_UNITS[toks[i + 1]]
+                    // "بیست و پنج" is one number if it still fits under the cap, or if it is followed by صدم / دهم
+                    if (u != null && u in 1..9 && (v + u <= maxPoints || fracUnit(i + 2, 1) != null)) {
+                        v += u
+                        i += 2
                     }
                 }
-                val f = if (asHundredths) null else fracUnit(i, v)
-                if (asHundredths) {
-                    out.add(v)
-                } else if (f != null) {
+                val f = fracUnit(i, v)
+                if (f != null) {
                     put(f, start)
                     i++
                 } else {
@@ -481,13 +421,6 @@ private fun parseSpokenScores(raw: String, maxPoints: Int): List<Int> {
 // "هفتادوپنج" -> ["هفتاد", "و", "پنج"]: speech engines sometimes write the "و" glued to the words around it.
 private fun splitJoinedAnd(w: String): List<String> {
     if (w.length < 3 || w in SPOKEN_UNITS || w in SPOKEN_TENS) return listOf(w)
-    // "هفتادپنج" -> ["هفتاد", "پنج"]: tens and unit written as one word
-    for (k in 2 until w.length) {
-        if (w.substring(0, k) in SPOKEN_TENS && w.substring(k) in SPOKEN_UNITS && SPOKEN_UNITS.getValue(w.substring(k)) in 1..9)
-            return listOf(w.substring(0, k), w.substring(k))
-    }
-    // "هفتادو": the "و" glued to the end of the word before it
-    if (w.last() == 'و' && (w.dropLast(1) in SPOKEN_UNITS || w.dropLast(1) in SPOKEN_TENS)) return listOf(w.dropLast(1), "و")
     // "بیست‌وپنج": the half-space turned into a space, so the "و" arrives glued to the front of "پنج"
     if (w[0] == 'و' && (w.substring(1) in SPOKEN_UNITS || w.substring(1) in SPOKEN_TENS)) return listOf("و", w.substring(1))
     for (k in 1 until w.length - 1) {
@@ -644,40 +577,76 @@ private data class Snap(
     val examDates: Map<Triple<String, String, String>, String> // (school, class, name) -> "1405/09/28"
 )
 
-private fun saveAll(prefs: SharedPreferences, snap: Snap) {
-    val arr = JSONArray()
-    snap.sheets.forEach { sh ->
-        arr.put(
-            JSONObject()
-                .put("name", sh.name)
-                .put("max", sh.maxQ)
-                .put("entries", JSONArray(sh.entries))
-        )
-    }
-    val mem = JSONArray()
-    snap.memory.forEach { m ->
-        mem.put(JSONObject().put("sc", m.school).put("c", m.cls).put("e", m.exam).put("s", m.score))
-    }
-    val ed = prefs.edit()
-        .putString("sheets", arr.toString())
-        .putInt("cur", snap.cur)
-        .putString("keys", snap.keys.joinToString(","))
-        .putString("school", snap.school)
-        .putString("class", snap.cls)
-        .putString("exam", snap.exam)
-        .putString("memory", mem.toString())
-        .putString("saved_schools", JSONArray(snap.schools).toString())
-        .putString("saved_classes", scopedToJson(snap.classes))
-        .putString("saved_exams", examsToJson(snap.exams))
-        .putString("exam_dates", datesToJson(snap.examDates))
-    ed.remove("cleared") // the restore bar is temporary now, nothing to keep
-    ed.apply()
+// ---------- storage (Room) ----------
+// All data lives in the Room database "baromplus.db". The old SharedPreferences/JSON data is read once
+// (the load* functions below) and copied into Room on the first launch; it is left untouched afterwards.
+private fun snapToDb(db: BaromDb, s: Snap) {
+    val d = db.dao()
+    db.runInTransaction(Runnable {
+        d.clearSheets(); d.clearEntries(); d.clearMemory(); d.clearSchools()
+        d.clearClasses(); d.clearExams(); d.clearExamDates(); d.clearState()
+        d.putSheets(s.sheets.mapIndexed { i, sh -> SheetRow(i, sh.name, sh.maxQ) })
+        d.putEntries(s.sheets.flatMapIndexed { i, sh -> sh.entries.mapIndexed { j, v -> EntryRow(i, j, v) } })
+        d.putMemory(s.memory.mapIndexed { i, m -> MemRow(i, m.school, m.cls, m.exam, m.score) })
+        d.putSchools(s.schools.mapIndexed { i, n -> SchoolRow(i, n) })
+        d.putClasses(s.classes.mapIndexed { i, c -> ClassRow(i, c.first, c.second) })
+        d.putExams(s.exams.mapIndexed { i, e -> ExamRow(i, e.first, e.second, e.third) })
+        d.putExamDates(s.examDates.entries.mapIndexed { i, e -> ExamDateRow(i, e.key.first, e.key.second, e.key.third, e.value) })
+        d.putState(StateRow(0, s.cur, s.keys.joinToString(","), s.school, s.cls, s.exam))
+    })
 }
 
-private fun datesToJson(m: Map<Triple<String, String, String>, String>): String {
-    val arr = JSONArray()
-    m.forEach { (k, d) -> arr.put(JSONObject().put("s", k.first).put("c", k.second).put("n", k.third).put("d", d)) }
-    return arr.toString()
+private fun dbToSnap(db: BaromDb): Snap {
+    val d = db.dao()
+    val entries = d.entries().groupBy { it.sheetPos }
+    var sheets = d.sheets().map { Sheet(it.name, entries[it.pos].orEmpty().map { e -> e.value }, it.maxQ) }
+    if (sheets.isEmpty()) sheets = listOf(Sheet(defaultSheetName(1), emptyList(), DEFAULT_MAX))
+    val st = d.state()
+    val keys = st?.keys?.split(",")?.mapNotNull { it.toIntOrNull() }?.takeIf { it.size == 12 } ?: keysForStep(25)
+    val dates = LinkedHashMap<Triple<String, String, String>, String>()
+    d.examDates().forEach { dates[Triple(it.school, it.cls, it.name)] = it.date }
+    return Snap(
+        sheets = sheets,
+        cur = (st?.cur ?: 0).coerceIn(0, sheets.lastIndex),
+        keys = keys,
+        school = st?.school.orEmpty(),
+        cls = st?.cls.orEmpty(),
+        exam = st?.exam.orEmpty(),
+        memory = d.memory().map { Mem(it.school, it.cls, it.exam, it.score) },
+        schools = d.schools().map { it.name },
+        classes = d.classes().map { it.school to it.name },
+        exams = d.exams().map { Triple(it.school, it.cls, it.name) },
+        examDates = dates
+    )
+}
+
+// What the screen used to read straight from SharedPreferences.
+private fun legacySnap(prefs: SharedPreferences): Snap {
+    val sheets = loadSheets(prefs)
+    return Snap(
+        sheets = sheets,
+        cur = prefs.getInt("cur", 0).coerceIn(0, sheets.lastIndex),
+        keys = loadKeys(prefs),
+        school = prefs.getString("school", "").orEmpty(),
+        cls = prefs.getString("class", "").orEmpty(),
+        exam = prefs.getString("exam", "").orEmpty(),
+        memory = loadMemory(prefs),
+        schools = loadNames(prefs, "saved_schools"),
+        classes = loadScopedNames(prefs, "saved_classes"),
+        exams = loadExams(prefs),
+        examDates = loadExamDates(prefs)
+    )
+}
+
+private fun loadSnap(context: Context, prefs: SharedPreferences): Snap {
+    val db = BaromDb.get(context)
+    return runBlocking(Dispatchers.IO) {
+        if (!prefs.getBoolean("room_migrated", false)) {
+            snapToDb(db, legacySnap(prefs))
+            prefs.edit().putBoolean("room_migrated", true).commit() // only after the copy succeeded
+        }
+        dbToSnap(db)
+    }
 }
 
 private fun loadExamDates(prefs: SharedPreferences): Map<Triple<String, String, String>, String> {
@@ -706,12 +675,6 @@ private fun loadNames(prefs: SharedPreferences, key: String): List<String> {
     }
 }
 
-private fun scopedToJson(list: List<Pair<String, String>>): String {
-    val arr = JSONArray()
-    list.forEach { arr.put(JSONObject().put("s", it.first).put("n", it.second)) }
-    return arr.toString()
-}
-
 // Saved classes and exams belong to one school. Old data (plain names) goes to the school set now.
 private fun loadScopedNames(prefs: SharedPreferences, key: String): List<Pair<String, String>> {
     val json = prefs.getString(key, null) ?: return emptyList()
@@ -728,12 +691,6 @@ private fun loadScopedNames(prefs: SharedPreferences, key: String): List<Pair<St
     } catch (e: Exception) {
         emptyList()
     }
-}
-
-private fun examsToJson(list: List<Triple<String, String, String>>): String {
-    val arr = JSONArray()
-    list.forEach { arr.put(JSONObject().put("s", it.first).put("c", it.second).put("n", it.third)) }
-    return arr.toString()
 }
 
 // Saved exams belong to one class of one school. Older data without a class goes to the class set
@@ -823,8 +780,8 @@ class MainActivity : ComponentActivity() {
             val fullSize = ((LocalConfiguration.current.screenWidthDp - 16f) / 17.8f).coerceIn(12f, 30f)
             val settings = remember { getSharedPreferences("barom_plus", Context.MODE_PRIVATE) }
             // text-size levels (0 small, 1 medium, 2 large); changing them redraws everything at once
-            var mainLevel by remember { mutableIntStateOf(settings.getInt("text_main", 2).coerceIn(0, 2)) }
-            var dialogLevel by remember { mutableIntStateOf(settings.getInt("text_dialog", 2).coerceIn(0, 2)) }
+            var mainLevel by remember { mutableIntStateOf(settings.getInt("text_main", 1).coerceIn(0, 2)) }
+            var dialogLevel by remember { mutableIntStateOf(settings.getInt("text_dialog", 1).coerceIn(0, 2)) }
             val textSize = fullSize * sizeFactor(mainLevel)
             MaterialTheme(
                 colorScheme = if (dark) darkColorScheme(
@@ -881,11 +838,13 @@ private fun GradeSumScreen(
     val clipboard = LocalClipboardManager.current
     val buzzer = remember { Buzzer(context) }
     val prefs = remember { context.getSharedPreferences("barom_plus", Context.MODE_PRIVATE) }
+    val db = remember { BaromDb.get(context) }
+    val initial = remember { loadSnap(context, prefs) }
 
     // Everything below is restored on start and saved on every change.
-    val sheets = remember { mutableStateListOf<Sheet>().also { it.addAll(loadSheets(prefs)) } }
-    var cur by remember { mutableIntStateOf(prefs.getInt("cur", 0).coerceIn(0, sheets.lastIndex)) }
-    val keys = remember { mutableStateListOf<Int>().also { it.addAll(loadKeys(prefs)) } }
+    val sheets = remember { mutableStateListOf<Sheet>().also { it.addAll(initial.sheets) } }
+    var cur by remember { mutableIntStateOf(initial.cur.coerceIn(0, sheets.lastIndex)) }
+    val keys = remember { mutableStateListOf<Int>().also { it.addAll(initial.keys) } }
 
     var cleared by remember { mutableStateOf<Pair<Int, List<Int>>?>(null) }
     var showSheets by remember { mutableStateOf(false) }
@@ -893,10 +852,10 @@ private fun GradeSumScreen(
     var showSettings by remember { mutableStateOf(false) }
     var vibLevel by remember { mutableIntStateOf(prefs.getInt("vib_level", 1).coerceIn(0, 2)) }
     buzzer.level = vibLevel
-    var school by remember { mutableStateOf(prefs.getString("school", "").orEmpty()) }
-    var cls by remember { mutableStateOf(prefs.getString("class", "").orEmpty()) }
-    var exam by remember { mutableStateOf(prefs.getString("exam", "").orEmpty()) }
-    val memory = remember { mutableStateListOf<Mem>().also { it.addAll(loadMemory(prefs)) } }
+    var school by remember { mutableStateOf(initial.school) }
+    var cls by remember { mutableStateOf(initial.cls) }
+    var exam by remember { mutableStateOf(initial.exam) }
+    val memory = remember { mutableStateListOf<Mem>().also { it.addAll(initial.memory) } }
     // which paper was last added to memory (so the button can say "show memory")
     // at startup: if the memory already holds papers and the current sheet is empty, the button shows "show memory"
     var memMark by remember {
@@ -912,11 +871,11 @@ private fun GradeSumScreen(
     // true when opened from "show memory": only the score list, no average and no chart
     var memListOnly by remember { mutableStateOf(false) }
     // names added from the edit dialogs, so they can be picked again later
-    val schools = remember { mutableStateListOf<String>().also { it.addAll(loadNames(prefs, "saved_schools")) } }
-    val classes = remember { mutableStateListOf<Pair<String, String>>().also { it.addAll(loadScopedNames(prefs, "saved_classes")) } }
-    val exams = remember { mutableStateListOf<Triple<String, String, String>>().also { it.addAll(loadExams(prefs)) } }
+    val schools = remember { mutableStateListOf<String>().also { it.addAll(initial.schools) } }
+    val classes = remember { mutableStateListOf<Pair<String, String>>().also { it.addAll(initial.classes) } }
+    val exams = remember { mutableStateListOf<Triple<String, String, String>>().also { it.addAll(initial.exams) } }
     // optional date of each saved exam, picked from the Persian calendar
-    val examDates = remember { mutableStateMapOf<Triple<String, String, String>, String>().also { it.putAll(loadExamDates(prefs)) } }
+    val examDates = remember { mutableStateMapOf<Triple<String, String, String>, String>().also { it.putAll(initial.examDates) } }
     // (field, old name) while a saved name is being edited
     var renamingSaved by remember { mutableStateOf<Pair<Int, String>?>(null) }
     var renameIdx by remember { mutableStateOf<Int?>(null) }
@@ -926,7 +885,7 @@ private fun GradeSumScreen(
 
     LaunchedEffect(Unit) {
         snapshotFlow { Snap(sheets.toList(), cur, keys.toList(), school, cls, exam, memory.toList(), schools.toList(), classes.toList(), exams.toList(), examDates.toMap()) }
-            .collect { saveAll(prefs, it) }
+            .collect { snap -> withContext(Dispatchers.IO + NonCancellable) { snapToDb(db, snap) } }
     }
 
     val sheet = sheets[cur]
@@ -958,7 +917,7 @@ private fun GradeSumScreen(
     fun clearAll() {
         buzzer.strong()
         if (sheet.entries.isNotEmpty()) {
-            cleared = null // no restore bar for "new sheet"
+            cleared = cur to sheet.entries // restore bar for 6 seconds, in case "new sheet" was tapped by mistake
             update { it.copy(entries = emptyList()) }
         }
     }
@@ -1759,11 +1718,6 @@ private fun AppMenuButton(width: androidx.compose.ui.unit.Dp, onHelp: () -> Unit
                 onClick = { open = false; onHelp() }
             )
             DropdownMenuItem(
-                text = { Text("نسخه\u0654 اپ: $version", style = itemStyle) },
-                enabled = false,
-                onClick = {}
-            )
-            DropdownMenuItem(
                 text = { Text("ارتباط با سازنده (ایمیل)", style = itemStyle) },
                 onClick = {
                     open = false
@@ -1777,6 +1731,11 @@ private fun AppMenuButton(width: androidx.compose.ui.unit.Dp, onHelp: () -> Unit
                         Toast.makeText(context, CONTACT_EMAIL, Toast.LENGTH_LONG).show()
                     }
                 }
+            )
+            DropdownMenuItem(
+                text = { Text("نسخه\u0654 اپ: $version", style = itemStyle) },
+                enabled = false,
+                onClick = {}
             )
             // bottom row: gear (physical right) opposite the faint author credit (physical left)
             Box(modifier = Modifier.fillMaxWidth().padding(start = 8.dp, end = 16.dp, bottom = 4.dp)) {
@@ -1869,9 +1828,6 @@ private fun VoiceDialog(limit: Int, onDismiss: () -> Unit, onConfirm: (List<Int>
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, "fa-IR")
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "fa-IR")
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
-            // keep listening 5 extra seconds after a pause before the list comes up for confirmation
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 5000L + 2000L)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 5000L + 1500L)
             putExtra(RecognizerIntent.EXTRA_PROMPT, "نمره\u200cها را بگو، مثلاً: هفده، پانزده و نیم، بیست")
         }
         try {
@@ -1962,9 +1918,9 @@ private fun VoiceButton(active: Boolean = false, onClick: () -> Unit) {
             .clickableNoRipple(onClick),
         contentAlignment = Alignment.Center
     ) {
-        Canvas(modifier = Modifier.width(18.dp).height(20.dp)) {
+        Canvas(modifier = Modifier.width(22.dp).height(20.dp)) {
             val heights = listOf(0.3f, 0.6f, 1f, 0.6f, 0.3f)
-            val sw = 1.6.dp.toPx()
+            val sw = 2.6.dp.toPx()
             val gap = (size.width - sw * heights.size) / (heights.size - 1)
             heights.forEachIndexed { k, h ->
                 val x = sw / 2f + k * (sw + gap)
