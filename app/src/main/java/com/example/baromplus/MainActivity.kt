@@ -393,7 +393,7 @@ private data class MemUndo(
 )
 
 private fun groupLabel(g: Pair<String, String>): String =
-    listOf(g.first, g.second).filter { it.isNotBlank() }.joinToString(" – ").ifEmpty { "بدون نام" }
+    listOf(g.first, g.second).filter { it.isNotBlank() }.joinToString("/").ifEmpty { "بدون نام" }
 
 // ---- Persian (Jalali) calendar: dates are kept as "1405/09/28" ----
 private val JALALI_MONTHS = listOf(
@@ -2489,6 +2489,8 @@ private fun NameDialog(
                 date = picked
                 dateTouched = true
                 showPicker = false
+                // add-exam window: with a name typed, this first confirm already registers the exam
+                if (addLabel != null && text.trim().isNotEmpty()) confirm()
             }
         )
     }
@@ -2938,9 +2940,8 @@ private fun MemoryDialog(
                                                 }
                                             )
                                         }
-                                    }
-                                }
-
+                                        // the papers of the opened exam sit right under it
+                                        if (g == sel) {
                                 if (listOnly) items.forEachIndexed { k, iv ->
                                     Column(modifier = Modifier.fillMaxWidth()) {
                                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -3024,7 +3025,7 @@ private fun MemoryDialog(
                                 }
                                 if (listOnly) TextButton(onClick = {
                                     if (confirmDelete) {
-                                        onDeleteGroup(sel)
+                                        onDeleteGroup(g)
                                         confirmDelete = false
                                     } else {
                                         confirmDelete = true
@@ -3036,6 +3037,10 @@ private fun MemoryDialog(
                                         style = body
                                     )
                                 }
+                                        }
+                                    }
+                                }
+
                             }
 
                             // fixed (does not scroll): the average and the bar chart
