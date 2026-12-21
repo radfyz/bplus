@@ -438,8 +438,9 @@ private data class MemUndo(
     val label: String
 )
 
-private fun groupLabel(g: Pair<String, String>): String =
-    listOf(g.first, g.second).filter { it.isNotBlank() }.joinToString("/ ").ifEmpty { "بدون نام" }
+// "school/ class/ exam" in one line (a space after every slash); empty names are left out
+private fun groupLabel(g: Pair<String, String>, school: String = ""): String =
+    listOf(school, g.first, g.second).filter { it.isNotBlank() }.joinToString("/ ").ifEmpty { "بدون نام" }
 
 // ---- Persian (Jalali) calendar: dates are kept as "1405/09/28" ----
 private val JALALI_MONTHS = listOf(
@@ -3070,9 +3071,9 @@ private fun MemoryDialog(
     val scores = items.map { it.value.score }
     val textMeasurer = rememberTextMeasurer()
 
-    // every exam: the name line "class/ exam" and, under it, "(count)" followed by "(date)" if it has one
+    // every exam: the name line "school/ class/ exam" and, under it, "(count)" followed by "(date)" if it has one
     fun groupTitle(g: Pair<String, String>, mark: Boolean): String =
-        (if (mark) "✓ " else "") + groupLabel(g)
+        (if (mark) "✓ " else "") + groupLabel(g, school)
 
     fun groupInfo(g: Pair<String, String>): String {
         val n = shown.count { it.value.cls == g.first && it.value.exam == g.second }
@@ -3119,16 +3120,6 @@ private fun MemoryDialog(
                                 },
                                 hint = "نام آزمون را وارد کنید...",
                                 style = body,
-                                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
-                            )
-                        }
-                        // the school name on top (nothing when no school is set)
-                        if (school.isNotBlank()) {
-                            Text(
-                                text = school,
-                                style = body,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
                             )
                         }
