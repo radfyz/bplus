@@ -34,9 +34,13 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathFillType
-import android.app.Activity
+import android.Manifest
+import android.content.pm.PackageManager
+import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.compose.runtime.DisposableEffect
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.shape.CircleShape
 import android.content.ActivityNotFoundException
@@ -321,8 +325,12 @@ private fun parseSpokenScores(raw: String, maxPoints: Int): List<Int> {
         val w = toks[i]
         when {
             PLAIN_NUMBER.matches(w) -> {
-                val v = w.toDouble()
-                if (v <= 1000.0) out.add(Math.round(v * 100).toInt())
+                if (w.all { it.isDigit() } && (w.length > 9 || w.toLong() > maxPoints)) {
+                    out.addAll(splitGlued(w, maxPoints)) // "234" heard for "2 3 4"
+                } else {
+                    val v = w.toDouble()
+                    if (v <= 1000.0) out.add(Math.round(v * 100).toInt())
+                }
                 i++
             }
             w == "ممیز" || w == "اعشار" -> {
@@ -342,13 +350,21 @@ private fun parseSpokenScores(raw: String, maxPoints: Int): List<Int> {
                     out[out.lastIndex] = out.last() + Math.round(("0.$digits").toDouble() * 100).toInt()
                 }
             }
-            w == "نیم" || w == "نیمه" -> {
-                if (out.isNotEmpty()) out[out.lastIndex] = out.last() + 50
+            // "و نیم" / "و ربع" belong to the number before them; a lone "نیم" / "ربع" is a score of its own
+            w == "نیم" || w == "نیمه" || w == "ونیم" -> {
+                if ((w == "ونیم" || (i > 0 && toks[i - 1] == "و")) && out.isNotEmpty()) out[out.lastIndex] = out.last() + 50
+                else out.add(50)
                 i++
             }
-            w == "ربع" -> {
-                if (out.isNotEmpty()) out[out.lastIndex] = out.last() + 25
+            w == "ربع" || w == "وربع" -> {
+                if ((w == "وربع" || (i > 0 && toks[i - 1] == "و")) && out.isNotEmpty()) out[out.lastIndex] = out.last() + 25
+                else out.add(25)
                 i++
+            }
+            w == "سه" && i + 1 < toks.size && toks[i + 1] == "ربع" -> { // three quarters
+                if (i > 0 && toks[i - 1] == "و" && out.isNotEmpty()) out[out.lastIndex] = out.last() + 75
+                else out.add(75)
+                i += 2
             }
             w in SPOKEN_TENS -> {
                 var v = SPOKEN_TENS.getValue(w)
@@ -369,7 +385,22 @@ private fun parseSpokenScores(raw: String, maxPoints: Int): List<Int> {
             else -> i++ // "و" and any other word just separates
         }
     }
-    return out
+    return out.filter { it > 0 }
+}
+
+// Speech engines often glue spoken numbers together ("2 3 4" -> 234, "17 15" -> 1715).
+// Cut such a number back into scores that fit under maxPoints, longest piece first.
+private fun splitGlued(digits: String, maxPoints: Int): List<Int> {
+    val res = ArrayList<Int>()
+    val maxLen = maxPoints.coerceAtLeast(1).toString().length
+    var i = 0
+    while (i < digits.length) {
+        var take = minOf(maxLen, digits.length - i)
+        while (take > 1 && (digits[i] == '0' || digits.substring(i, i + take).toInt() > maxPoints)) take--
+        res.add(digits.substring(i, i + take).toInt() * 100)
+        i += take
+    }
+    return res
 }
 
 // ---------- data ----------
@@ -762,6 +793,7 @@ private fun GradeSumScreen(
     }
     var editField by remember { mutableStateOf<Int?>(null) } // 0 school, 1 class, 2 exam
     var showMemory by remember { mutableStateOf(false) }
+    var showVoice by remember { mutableStateOf(false) }
     // last thing deleted from the memory, kept for a few seconds so it can be restored
     var memUndo by remember { mutableStateOf<MemUndo?>(null) }
     // true when opened from "show memory": only the score list, no average and no chart
@@ -809,23 +841,6 @@ private fun GradeSumScreen(
         sheets[cur] = f(sheets[cur])
     }
 
-    // Voice entry: the system speech dialog listens (Persian), the scores go straight into the sheet.
-    val speechLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
-        val heard = res.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
-        if (res.resultCode != Activity.RESULT_OK || heard.isNullOrEmpty()) return@rememberLauncherForActivityResult
-        val limit = if (sheet.maxQ > 0) sheet.maxQ else DEFAULT_MAX
-        val scores = heard.asSequence().map { parseSpokenScores(it, limit / 100) }.firstOrNull { it.isNotEmpty() }.orEmpty()
-        val ok = scores.filter { it in 1..limit }
-        if (ok.isEmpty()) {
-            Toast.makeText(context, "نمره‌ای نفهمیدم، دوباره بگو", Toast.LENGTH_SHORT).show()
-            return@rememberLauncherForActivityResult
-        }
-        buzzer.tap()
-        cleared = null
-        update { it.copy(entries = it.entries + ok) }
-        val skipped = if (ok.size < scores.size) "\n(${(scores.size - ok.size).toString().toFa()} مورد بیشتر از سقف بود و وارد نشد)" else ""
-        Toast.makeText(context, ok.joinToString(" + ") { fmtTotal(it) } + " وارد شد" + skipped, Toast.LENGTH_LONG).show()
-    }
 
     fun clearAll() {
         buzzer.strong()
@@ -1181,21 +1196,7 @@ private fun GradeSumScreen(
                     memMark = cur to emptyList()
                 }
             }
-            VoiceButton {
-                buzzer.tap()
-                val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, "fa-IR")
-                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "fa-IR")
-                    putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
-                    putExtra(RecognizerIntent.EXTRA_PROMPT, "نمره‌ها را بگو، مثلاً: هفده، پانزده و نیم، بیست")
-                }
-                try {
-                    speechLauncher.launch(intent)
-                } catch (e: ActivityNotFoundException) {
-                    Toast.makeText(context, "تشخیص گفتار روی این گوشی نصب نیست", Toast.LENGTH_LONG).show()
-                }
-            }
+            VoiceButton { buzzer.tap(); showVoice = true }
             PillButton(text = "میانگین", modifier = Modifier.weight(1f), outline = AccentGreen) {
                 memListOnly = false
                 showMemory = true
@@ -1292,6 +1293,18 @@ private fun GradeSumScreen(
     }
 
     // ---------- dialogs ----------
+    if (showVoice) {
+        VoiceDialog(
+            limit = if (sheet.maxQ > 0) sheet.maxQ else DEFAULT_MAX,
+            onDismiss = { showVoice = false },
+            onConfirm = { list ->
+                buzzer.tap()
+                cleared = null
+                update { it.copy(entries = it.entries + list) }
+                showVoice = false
+            }
+        )
+    }
     editField?.let { f ->
         NameDialog(
             title = when (f) { 0 -> "نام مدرسه"; 1 -> "نام کلاس"; else -> "نام آزمون" },
@@ -1709,15 +1722,152 @@ private fun GearIcon(color: Color, modifier: Modifier = Modifier) {
     }
 }
 
+// The voice window: listens (Persian), shows what it heard as chips, and enters them only when "تأیید" is pressed.
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun VoiceDialog(limit: Int, onDismiss: () -> Unit, onConfirm: (List<Int>) -> Unit) {
+    val context = LocalContext.current
+    val body = TextStyle(fontFamily = AppFont, fontSize = LocalTextSize.current.sp, fontWeight = FontWeight.Bold)
+    val scores = remember { mutableStateListOf<Int>() }
+    var listening by remember { mutableStateOf(false) }
+    var note by remember { mutableStateOf("") }
+    val recognizer = remember {
+        if (SpeechRecognizer.isRecognitionAvailable(context)) SpeechRecognizer.createSpeechRecognizer(context) else null
+    }
+
+    fun start() {
+        val r = recognizer ?: return
+        note = ""
+        listening = true
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "fa-IR")
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "fa-IR")
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2500L)
+        }
+        r.startListening(intent)
+    }
+
+    val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) {
+            start()
+        } else {
+            note = "اجازه\u0654 میکروفون لازمه؛ از تنظیمات گوشی بده"
+        }
+    }
+
+    fun listenOrAsk() {
+        if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) start()
+        else permLauncher.launch(Manifest.permission.RECORD_AUDIO)
+    }
+
+    DisposableEffect(recognizer) {
+        recognizer?.setRecognitionListener(object : RecognitionListener {
+            override fun onReadyForSpeech(params: Bundle?) {}
+            override fun onBeginningOfSpeech() {}
+            override fun onRmsChanged(rmsdB: Float) {}
+            override fun onBufferReceived(buffer: ByteArray?) {}
+            override fun onEndOfSpeech() {}
+            override fun onPartialResults(partialResults: Bundle?) {}
+            override fun onEvent(eventType: Int, params: Bundle?) {}
+
+            override fun onError(error: Int) {
+                listening = false
+                note = when (error) {
+                    SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "چیزی نشنیدم، دوباره میکروفون رو بزن"
+                    SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "برای تشخیص گفتار اینترنت لازمه"
+                    SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "اجازه\u0654 میکروفون داده نشده"
+                    SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "یه لحظه صبر کن و دوباره بزن"
+                    else -> "تشخیص گفتار خطا داد، دوباره بزن"
+                }
+            }
+
+            override fun onResults(results: Bundle?) {
+                listening = false
+                val heard = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
+                val parsed = heard.asSequence().map { parseSpokenScores(it, limit / 100) }.firstOrNull { it.isNotEmpty() }.orEmpty()
+                val ok = parsed.filter { it <= limit }
+                scores.addAll(ok)
+                note = when {
+                    parsed.isEmpty() -> "نمره\u200cای نفهمیدم، دوباره بگو"
+                    ok.size < parsed.size -> "${(parsed.size - ok.size).toString().toFa()} مورد بیشتر از سقف بود و اضافه نشد"
+                    else -> ""
+                }
+            }
+        })
+        onDispose { recognizer?.destroy() }
+    }
+
+    LaunchedEffect(Unit) {
+        if (recognizer == null) note = "تشخیص گفتار روی این گوشی نصب نیست" else listenOrAsk()
+    }
+
+    AppDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("ورود صوتی نمره\u200cها", style = body) },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                VoiceButton(active = listening) {
+                    if (recognizer == null) return@VoiceButton
+                    if (listening) recognizer.stopListening() else listenOrAsk()
+                }
+                Text(
+                    text = when {
+                        listening -> "دارم گوش می\u200cدم… نمره\u200cها رو بگو"
+                        note.isNotEmpty() -> note
+                        scores.isEmpty() -> "میکروفون رو بزن و نمره\u200cها رو بگو"
+                        else -> "نمره\u200cی دیگه داری؟ دوباره میکروفون رو بزن"
+                    },
+                    textAlign = TextAlign.Center,
+                    style = body
+                )
+                if (scores.isNotEmpty()) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        scores.forEachIndexed { i, c ->
+                            Box(
+                                modifier = Modifier
+                                    .clip(ButtonShape)
+                                    .background(ButtonFill)
+                                    .clickableNoRipple { scores.removeAt(i) }
+                                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                            ) {
+                                Text("${fmtScore(c)} ×", style = body)
+                            }
+                        }
+                    }
+                    Text("جمع: ${fmtTotal(scores.sum())}", style = body)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { if (scores.isNotEmpty()) onConfirm(scores.toList()) },
+                enabled = scores.isNotEmpty()
+            ) { Text("تأیید و وارد کردن", style = body) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("لغو", style = body) }
+        }
+    )
+}
+
 // Round white button with a sound wave, like the voice button of the Claude app.
 @Composable
-private fun VoiceButton(onClick: () -> Unit) {
+private fun VoiceButton(active: Boolean = false, onClick: () -> Unit) {
     Box(
         modifier = Modifier
             .width(44.dp)
             .height(44.dp)
             .clip(CircleShape)
-            .background(Color.White)
+            .background(if (active) AccentPink else Color.White)
             .clickableNoRipple(onClick),
         contentAlignment = Alignment.Center
     ) {
@@ -1729,7 +1879,7 @@ private fun VoiceButton(onClick: () -> Unit) {
                 val x = sw / 2f + k * (sw + gap)
                 val len = size.height * h
                 drawLine(
-                    Color(0xFF0A0A0A),
+                    if (active) Color.White else Color(0xFF0A0A0A),
                     Offset(x, (size.height - len) / 2f),
                     Offset(x, (size.height + len) / 2f),
                     strokeWidth = sw,
