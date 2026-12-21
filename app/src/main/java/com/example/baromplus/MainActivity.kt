@@ -41,6 +41,7 @@ import android.net.Uri
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -96,6 +97,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -110,6 +112,7 @@ import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 // ---------- colors ----------
@@ -1300,6 +1303,15 @@ private fun GradeSumScreen(
                     memUndo = MemUndo(listOf(idx to m), if (gone) key else null, if (gone) date else null, "برگه پاک شد")
                 }
             },
+            onDeleteEntry = { idx, ei ->
+                val m = memory.getOrNull(idx)
+                if (m != null && ei in m.entries.indices && m.entries.size > 1) {
+                    val left = m.entries.toMutableList().also { it.removeAt(ei) }
+                    // the total follows the scores, as on the main screen
+                    memory[idx] = m.copy(entries = left, score = left.sum())
+                }
+            },
+            onBuzz = { buzzer.strong() },
             onDeleteGroup = { k ->
                 val key = Triple(school, k.first, k.second)
                 val date = examDates[key]
@@ -1655,14 +1667,46 @@ private fun PillButton(
 }
 
 @OptIn(ExperimentalLayoutApi::class)
+// One score in its own button-like box. Long-press: onLongPress (the caller turns it red, then deletes it).
+@Composable
+private fun ScoreChip(c: Int, red: Boolean, key: Any, onLongPress: () -> Unit) {
+    val fontSize = LocalTextSize.current
+    Box(
+        modifier = Modifier
+            .clip(ButtonShape)
+            .background(if (red) OverBright else ButtonFill)
+            .pointerInput(key) {
+                detectTapGestures(onLongPress = { onLongPress() })
+            }
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = fmtScore(c),
+            color = Ink,
+            softWrap = false,
+            maxLines = 1,
+            style = TextStyle(fontFamily = AppFont, fontSize = fontSize.sp, fontWeight = FontWeight.Bold)
+        )
+    }
+}
+
+@Composable
+private fun ScorePlus() {
+    Text(
+        text = "+",
+        color = Ink,
+        modifier = Modifier.padding(horizontal = 2.dp),
+        style = TextStyle(fontFamily = AppFont, fontSize = LocalTextSize.current.sp, fontWeight = FontWeight.Bold)
+    )
+}
+
 @Composable
 private fun ScoreChips(
     entries: List<Int>,
     redIdx: Int?,
     onLongPressScore: (Int) -> Unit
 ) {
-    val fontSize = LocalTextSize.current
-    val shape = ButtonShape
     FlowRow(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -1670,33 +1714,34 @@ private fun ScoreChips(
     ) {
         entries.forEachIndexed { i, c ->
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier
-                        .clip(shape)
-                        .background(if (redIdx == i) OverBright else ButtonFill)
-                        .pointerInput(i) {
-                            detectTapGestures(onLongPress = { onLongPressScore(i) })
-                        }
-                        .padding(horizontal = 10.dp, vertical = 4.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = fmtScore(c),
-                        color = Ink,
-                        softWrap = false,
-                        maxLines = 1,
-                        style = TextStyle(fontFamily = AppFont, fontSize = fontSize.sp, fontWeight = FontWeight.Bold)
-                    )
-                }
+                ScoreChip(c, redIdx == i, i) { onLongPressScore(i) }
                 if (i < entries.lastIndex) {
                     Text(
                         text = "+",
                         color = Ink,
                         modifier = Modifier.padding(start = 4.dp),
-                        style = TextStyle(fontFamily = AppFont, fontSize = fontSize.sp, fontWeight = FontWeight.Bold)
+                        style = TextStyle(fontFamily = AppFont, fontSize = LocalTextSize.current.sp, fontWeight = FontWeight.Bold)
                     )
                 }
             }
+        }
+    }
+}
+
+// The same chips on one line that scrolls sideways (used in the memory page).
+@Composable
+private fun ScoreChipsLine(
+    entries: List<Int>,
+    redIdx: Int?,
+    onLongPressScore: (Int) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        entries.forEachIndexed { i, c ->
+            ScoreChip(c, redIdx == i, i) { onLongPressScore(i) }
+            if (i < entries.lastIndex) ScorePlus()
         }
     }
 }
@@ -2096,10 +2141,13 @@ private fun MemoryDialog(
     dateOf: (String, String) -> String,
     onEdit: (Int, Int) -> Unit,
     onDelete: (Int) -> Unit,
+    onDeleteEntry: (Int, Int) -> Unit,
+    onBuzz: () -> Unit,
     onDeleteGroup: (Pair<String, String>) -> Unit,
     onDismiss: () -> Unit
 ) {
     val baseSize = LocalTextSize.current
+    val context = LocalContext.current
     val accent = MaterialTheme.colorScheme.error
     val avgColor = AccentSoft
     // only the papers of the school that is selected now
@@ -2110,6 +2158,16 @@ private fun MemoryDialog(
     var editIdx by remember { mutableStateOf<Int?>(null) }
     // the paper whose typed scores are open under it
     var openIdx by remember { mutableStateOf<Int?>(null) }
+    // a typed score that was long-pressed: (paper index, score index). It turns red, then is deleted.
+    var redEntry by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+    LaunchedEffect(redEntry) {
+        val r = redEntry
+        if (r != null) {
+            delay(250)
+            onDeleteEntry(r.first, r.second)
+            redEntry = null
+        }
+    }
 
     // the exam being shown (falls back if its last paper was deleted)
     val sel = picked?.takeIf { it in groups } ?: groups.lastOrNull()
@@ -2221,8 +2279,17 @@ private fun MemoryDialog(
                                             TextButton(onClick = { editIdx = iv.index }) { Text("ویرایش", style = body) }
                                             TextButton(onClick = {
                                                 openIdx = null
+                                                redEntry = null
                                                 onDelete(iv.index)
-                                            }) { Text("حذف", style = body) }
+                                            }) {
+                                                // Vazir draws "حذف" about 0.165 em higher than "ویرایش", so it is moved down to sit on the same line
+                                                val ts = LocalTextSize.current
+                                                Text(
+                                                    text = "حذف",
+                                                    style = body,
+                                                    modifier = Modifier.offset { IntOffset(0, (ts.sp.toPx() * 0.165f).roundToInt()) }
+                                                )
+                                            }
                                         }
                                         if (openIdx == iv.index) {
                                             if (iv.value.entries.isEmpty()) {
@@ -2232,17 +2299,23 @@ private fun MemoryDialog(
                                                     modifier = Modifier.padding(bottom = 6.dp)
                                                 )
                                             } else {
-                                                // one line that scrolls sideways
-                                                Text(
-                                                    text = iv.value.entries.joinToString(SEP) { fmtScore(it) },
-                                                    softWrap = false,
-                                                    maxLines = 1,
-                                                    style = body,
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .horizontalScroll(rememberScrollState())
-                                                        .padding(bottom = 6.dp)
-                                                )
+                                                // the typed scores, like the main screen, on one line that scrolls sideways
+                                                Box(modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
+                                                    ScoreChipsLine(
+                                                        entries = iv.value.entries,
+                                                        redIdx = redEntry?.takeIf { it.first == iv.index }?.second,
+                                                        onLongPressScore = { ei ->
+                                                            if (redEntry == null) {
+                                                                if (iv.value.entries.size <= 1) {
+                                                                    Toast.makeText(context, "برای پاک کردن این برگه، «حذف» رو بزن", Toast.LENGTH_SHORT).show()
+                                                                } else {
+                                                                    onBuzz()
+                                                                    redEntry = iv.index to ei
+                                                                }
+                                                            }
+                                                        }
+                                                    )
+                                                }
                                             }
                                         }
                                     }
