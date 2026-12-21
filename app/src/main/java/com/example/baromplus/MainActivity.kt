@@ -295,7 +295,7 @@ private val SPOKEN_UNITS = mapOf(
     "هفده" to 17, "هیفده" to 17, "هجده" to 18, "هیجده" to 18, "نوزده" to 19
 )
 private val SPOKEN_TENS = mapOf(
-    "بیست" to 20, "سی" to 30, "چهل" to 40, "پنجاه" to 50, "شصت" to 60, "هفتاد" to 70, "هشتاد" to 80, "نود" to 90, "صد" to 100
+    "بیست" to 20, "بیس" to 20, "سی" to 30, "چهل" to 40, "پنجاه" to 50, "شصت" to 60, "هفتاد" to 70, "هشتاد" to 80, "نود" to 90, "صد" to 100
 )
 private val PLAIN_NUMBER = Regex("^\\d+(\\.\\d+)?$")
 
@@ -340,8 +340,9 @@ private fun parseSpokenScores(raw: String, maxPoints: Int): List<Int> {
             v = w0.toInt()
         } else if (w0 in SPOKEN_TENS && SPOKEN_TENS.getValue(w0) in 20..90) {
             v = SPOKEN_TENS.getValue(w0)
-            val u = if (idx + 2 < toks.size && toks[idx + 1] == "و") SPOKEN_UNITS[toks[idx + 2]] else null
-            if (u != null && u in 1..9) { v += u; used = 3 }
+            val ui = if (idx + 1 < toks.size && toks[idx + 1] == "و") idx + 2 else idx + 1
+            val u = if (ui < toks.size) SPOKEN_UNITS[toks[ui]] else null
+            if (u != null && u in 1..9) { v += u; used = ui - idx + 1 }
         } else return null
         return if (v > maxPoints && v < 100) Pair(v, used) else null
     }
@@ -404,16 +405,28 @@ private fun parseSpokenScores(raw: String, maxPoints: Int): List<Int> {
                 var v = SPOKEN_TENS.getValue(w)
                 val start = i
                 i++
-                if (v in 20..90 && i + 1 < toks.size && toks[i] == "و") {
-                    val u = SPOKEN_UNITS[toks[i + 1]]
-                    // "بیست و پنج" is one number if it still fits under the cap, or if it is followed by صدم / دهم
-                    if (u != null && u in 1..9 && (v + u <= maxPoints || fracUnit(i + 2, 1) != null)) {
-                        v += u
-                        i += 2
+                var asHundredths = false
+                if (v in 20..90 && i < toks.size) {
+                    val glued = toks[i] != "و"
+                    val ui = if (glued) i else i + 1
+                    val u = if (ui < toks.size) SPOKEN_UNITS[toks[ui]] else null
+                    if (u != null && u in 1..9) {
+                        if (!glued && (v + u <= maxPoints || fracUnit(ui + 1, 1) != null)) {
+                            // "بیست و پنج" is one number if it still fits under the cap, or if it is followed by صدم / دهم
+                            v += u
+                            i = ui + 1
+                        } else if (v + u > maxPoints && v + u < 100 && fracUnit(ui + 1, 1) == null) {
+                            // too big to be a score: "بیست و پنج" / "بیست پنج" = 25 hundredths = 0.25
+                            v += u
+                            i = ui + 1
+                            asHundredths = true
+                        }
                     }
                 }
-                val f = fracUnit(i, v)
-                if (f != null) {
+                val f = if (asHundredths) null else fracUnit(i, v)
+                if (asHundredths) {
+                    out.add(v)
+                } else if (f != null) {
                     put(f, start)
                     i++
                 } else {
@@ -441,6 +454,11 @@ private fun parseSpokenScores(raw: String, maxPoints: Int): List<Int> {
 // "هفتادوپنج" -> ["هفتاد", "و", "پنج"]: speech engines sometimes write the "و" glued to the words around it.
 private fun splitJoinedAnd(w: String): List<String> {
     if (w.length < 3 || w in SPOKEN_UNITS || w in SPOKEN_TENS) return listOf(w)
+    // "هفتادپنج" -> ["هفتاد", "پنج"]: tens and unit written as one word
+    for (k in 2 until w.length) {
+        if (w.substring(0, k) in SPOKEN_TENS && w.substring(k) in SPOKEN_UNITS && SPOKEN_UNITS.getValue(w.substring(k)) in 1..9)
+            return listOf(w.substring(0, k), w.substring(k))
+    }
     // "هفتادو": the "و" glued to the end of the word before it
     if (w.last() == 'و' && (w.dropLast(1) in SPOKEN_UNITS || w.dropLast(1) in SPOKEN_TENS)) return listOf(w.dropLast(1), "و")
     // "بیست‌وپنج": the half-space turned into a space, so the "و" arrives glued to the front of "پنج"
@@ -1917,7 +1935,7 @@ private fun VoiceButton(active: Boolean = false, onClick: () -> Unit) {
             .clickableNoRipple(onClick),
         contentAlignment = Alignment.Center
     ) {
-        Canvas(modifier = Modifier.width(22.dp).height(20.dp)) {
+        Canvas(modifier = Modifier.width(18.dp).height(20.dp)) {
             val heights = listOf(0.3f, 0.6f, 1f, 0.6f, 0.3f)
             val sw = 1.6.dp.toPx()
             val gap = (size.width - sw * heights.size) / (heights.size - 1)
