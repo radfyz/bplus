@@ -360,7 +360,9 @@ private fun parseSpokenScores(raw: String, maxPoints: Int): List<Int> {
                 i += 2
             }
             PLAIN_NUMBER.matches(w) -> {
-                if (w.all { it.isDigit() } && (w.length > 9 || w.toLong() > maxPoints)) {
+                if (w.length == 2 && w.all { it.isDigit() } && w[0] != '0' && w.toInt() > maxPoints) {
+                    out.add(w.toInt()) // the engine wrote "25" for "بیست‌پنج": too big for a score, so 0.25
+                } else if (w.all { it.isDigit() } && (w.length > 9 || w.toLong() > maxPoints)) {
                     out.addAll(splitGlued(w, maxPoints)) // "234" heard for "2 3 4"
                 } else {
                     val v = w.toDouble()
