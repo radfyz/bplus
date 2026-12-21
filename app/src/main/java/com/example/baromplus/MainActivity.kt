@@ -169,6 +169,9 @@ private val ButtonShape = RoundedCornerShape(percent = 50)
 private val LetterFont = FontFamily(Font(R.font.vazir_text, FontWeight.Normal))
 private val NumberFont = FontFamily(Font(R.font.vazir_bold, FontWeight.Bold))
 
+// Usage tips (main page and the menu's help dialog): Vazirmatn Light.
+private val HelpFont = FontFamily(Font(R.font.vazirmatn_light, FontWeight.Light))
+
 private val AppFont = FontFamily(
     Font(R.font.vazir_text, FontWeight.Normal),
     Font(R.font.vazir_bold, FontWeight.Bold)
@@ -892,6 +895,8 @@ private fun GradeSumScreen(
             clearedStudent = sheet.student
             update { it.copy(entries = emptyList(), photos = emptyList(), student = "") }
         }
+        // the sheet is empty now: if the memory already has scores, the memory button shows the memory instead of "add to memory"
+        if (memory.isNotEmpty()) memMark = cur to emptyList()
     }
 
     // Saved names: schools are shared, classes belong to a school, exams belong to a class of a school.
@@ -1750,7 +1755,7 @@ private val MORE_TIPS = listOf(
 
 @Composable
 private fun HelpTips(color: Color, sizeSp: Float, tips: List<String>, singleLine: Boolean) {
-    val style = TextStyle(fontFamily = AppFont, fontSize = sizeSp.sp, lineHeight = (sizeSp * 1.7f).sp, fontWeight = FontWeight.Medium)
+    val style = TextStyle(fontFamily = HelpFont, fontSize = sizeSp.sp, lineHeight = (sizeSp * 1.7f).sp, fontWeight = FontWeight.Light)
     Column {
         tips.forEach { tip ->
             Row(verticalAlignment = Alignment.Top) {
