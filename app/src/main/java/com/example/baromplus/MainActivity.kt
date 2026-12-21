@@ -2543,12 +2543,10 @@ private fun NameDialog(
         } else null
     val cancelButton: @Composable () -> Unit = { DialogTextButton(onClick = onDismiss) { Text("لغو", style = body) } }
     val dismissContent: (@Composable () -> Unit)? = if (swapButtons) null else cancelButton
-    var nameMissing by remember { mutableStateOf(false) }
     val confirm = {
         val name = text.trim()
-        if (name.isEmpty() && addLabel != null) {
-            nameMissing = true
-        } else if (name.isNotEmpty() || allowBlank) {
+        // an empty name is fine where allowBlank is set (e.g. an exam without a name)
+        if (name.isNotEmpty() || allowBlank) {
             if (dateTouched && name.isNotEmpty()) onDate?.invoke(name, date)
             onConfirm(name)
         }
@@ -2557,24 +2555,13 @@ private fun NameDialog(
     AppDialog(
         onDismissRequest = onDismiss,
         title = {
-            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(title, style = body)
-                // left side (the end side in RTL)
-                Text(
-                    text = if (nameMissing) "نام را وارد کنید..." else "",
-                    style = body.copy(fontSize = body.fontSize * 0.8f),
-                    color = MaterialTheme.colorScheme.error,
-                    textAlign = androidx.compose.ui.text.style.TextAlign.End,
-                    modifier = Modifier.weight(1f).padding(start = 8.dp)
-                )
-            }
+            Text(title, style = body)
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 val onText: (String) -> Unit = {
                     val v = it.take(limit)
                     if (v != text) typed = true
-                    nameMissing = false
                     text = v
                 }
                 if (searchable) {
