@@ -1606,6 +1606,31 @@ private fun GradeSumScreen(
                 forgetExam(school, k.first, k.second)
                 memUndo = MemUndo(removed, key, date, "کل آزمون پاک شد")
             },
+            onRenameGroup = { k, newName, newDate ->
+                // an exam of the memory page: new name (blank = keep it) and/or new date
+                val old = k.second
+                val target = newName.ifBlank { old }
+                if (target != old) {
+                    for (i in memory.indices) {
+                        if (memory[i].school == school && memory[i].cls == k.first && memory[i].exam == old) {
+                            memory[i] = memory[i].copy(exam = target)
+                        }
+                    }
+                    val e2 = exams.map { if (it == Triple(school, k.first, old)) Triple(school, k.first, target) else it }.distinct()
+                    exams.clear(); exams.addAll(e2)
+                    remapDates { if (it == Triple(school, k.first, old)) Triple(school, k.first, target) else it }
+                    if (cls == k.first && exam == old) exam = target
+                    editing?.let { ed ->
+                        if (ed.second.school == school && ed.second.cls == k.first && ed.second.exam == old) {
+                            editing = ed.first to ed.second.copy(exam = target)
+                        }
+                    }
+                }
+                if (newDate != null && target.isNotBlank()) {
+                    val dk = Triple(school, k.first, target)
+                    if (newDate.isBlank()) examDates.remove(dk) else examDates[dk] = newDate
+                }
+            },
             onDismiss = { showMemory = false }
         )
     }
@@ -2467,6 +2492,76 @@ private fun NameDialog(
     }
 }
 
+// The edit box that opens under an exam name in the memory page: a name box (with its prompt)
+// and, under it, the date picker, as in the add-exam window.
+@Composable
+private fun ExamInlineEditor(
+    hint: String,
+    initialDate: String,
+    body: TextStyle,
+    onCancel: () -> Unit,
+    onConfirm: (String, String?) -> Unit
+) {
+    var text by remember { mutableStateOf("") }
+    var date by remember { mutableStateOf(initialDate) }
+    var dateTouched by remember { mutableStateOf(false) }
+    var showPicker by remember { mutableStateOf(false) }
+    var focused by remember { mutableStateOf(false) }
+    val hintContent: (@Composable () -> Unit)? =
+        if (!focused && text.isEmpty()) {
+            @Composable { Text(hint, style = body.copy(fontFamily = HelpFont), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        } else null
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        OutlinedTextField(
+            value = text,
+            onValueChange = { text = it.take(20) },
+            singleLine = true,
+            textStyle = body.copy(fontFamily = HelpFont, fontWeight = FontWeight.Light),
+            modifier = Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused },
+            placeholder = hintContent
+        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            PillButton(
+                text = if (date.isBlank()) "تاریخ آزمون (اختیاری)" else "تاریخ: ${date.toFa()}",
+                modifier = Modifier.weight(1f)
+            ) { showPicker = true }
+            if (date.isNotBlank()) {
+                Text(
+                    text = "✕",
+                    style = body,
+                    modifier = Modifier
+                        .clickableNoRipple { date = ""; dateTouched = true }
+                        .padding(8.dp)
+                )
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(39.dp)
+        ) {
+            TextButton(onClick = onCancel) { Text("لغو", style = body) }
+            TextButton(onClick = { onConfirm(text.trim(), if (dateTouched) date else null) }) { Text("تأیید", style = body) }
+        }
+    }
+    if (showPicker) {
+        JalaliDateDialog(
+            initial = date,
+            onDismiss = { showPicker = false },
+            onConfirm = { picked ->
+                date = picked
+                dateTouched = true
+                showPicker = false
+            }
+        )
+    }
+}
+
 // Puts the dialog window at the top of the screen, so it does not jump up and down
 // (as a centered dialog does) when its content gets shorter or longer.
 @Composable
@@ -2651,6 +2746,7 @@ private fun MemoryDialog(
     onEditInMain: (Int) -> Unit,
     onPhotosChange: (Int, (List<String>) -> List<String>) -> Unit,
     onDeleteGroup: (Pair<String, String>) -> Unit,
+    onRenameGroup: (Pair<String, String>, String, String?) -> Unit,
     onDismiss: () -> Unit
 ) {
     val baseSize = LocalTextSize.current
@@ -2662,6 +2758,10 @@ private fun MemoryDialog(
     val groups = shown.map { it.value.cls to it.value.exam }.distinct()
     var picked by remember { mutableStateOf<Pair<String, String>?>(if (curKey in groups) curKey else groups.lastOrNull()) }
     var confirmDelete by remember { mutableStateOf(false) }
+    // exam name tapped: its options (edit / delete) show next to it; the edit box opens under it
+    var menuGroup by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var editGroup by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var delGroup by remember { mutableStateOf<Pair<String, String>?>(null) }
     var editIdx by remember { mutableStateOf<Int?>(null) }
     // the paper whose typed scores are open under it
     var openIdx by remember { mutableStateOf<Int?>(null) }
@@ -2745,30 +2845,92 @@ private fun MemoryDialog(
                                 // pick the exam
                                 groups.forEach { g ->
                                     val dt = groupDate(g)
-                                    Column(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clickableNoRipple { picked = g; confirmDelete = false }
-                                            .padding(vertical = 6.dp)
-                                    ) {
-                                        Text(
-                                            text = groupTitle(g, g == sel),
-                                            color = AccentBlue,
-                                            style = body,
-                                            maxLines = 1,
-                                            softWrap = false,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.fillMaxWidth()
-                                        )
-                                        // the date is always under the exam name, shown in full
-                                        if (dt.isNotEmpty()) {
-                                            Text(
-                                                text = dt,
-                                                style = body,
-                                                maxLines = 1,
-                                                softWrap = false,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.fillMaxWidth()
+                                    Column(modifier = Modifier.fillMaxWidth()) {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickableNoRipple {
+                                                    picked = g
+                                                    confirmDelete = false
+                                                    delGroup = null
+                                                    editGroup = null
+                                                    menuGroup = if (menuGroup == g) null else g
+                                                }
+                                                .padding(vertical = 6.dp)
+                                        ) {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Text(
+                                                    text = groupTitle(g, g == sel),
+                                                    color = AccentBlue,
+                                                    style = body,
+                                                    maxLines = 1,
+                                                    softWrap = false,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                // tapped name: edit and delete, in front of it
+                                                if (menuGroup == g) {
+                                                    Text(
+                                                        text = "ویرایش",
+                                                        color = MaterialTheme.colorScheme.primary,
+                                                        style = body,
+                                                        maxLines = 1,
+                                                        softWrap = false,
+                                                        modifier = Modifier
+                                                            .clickableNoRipple { editGroup = g; delGroup = null }
+                                                            .padding(horizontal = 8.dp, vertical = 2.dp)
+                                                    )
+                                                    Text(
+                                                        text = if (delGroup == g) "مطمئنی؟" else "حذف",
+                                                        color = accent,
+                                                        style = body,
+                                                        maxLines = 1,
+                                                        softWrap = false,
+                                                        modifier = Modifier
+                                                            .clickableNoRipple {
+                                                                if (delGroup == g) {
+                                                                    onDeleteGroup(g)
+                                                                    delGroup = null
+                                                                    menuGroup = null
+                                                                    editGroup = null
+                                                                } else {
+                                                                    delGroup = g
+                                                                }
+                                                            }
+                                                            .padding(horizontal = 8.dp, vertical = 2.dp)
+                                                    )
+                                                }
+                                            }
+                                            // the date is always under the exam name, shown in full
+                                            if (dt.isNotEmpty()) {
+                                                Text(
+                                                    text = dt,
+                                                    style = body,
+                                                    maxLines = 1,
+                                                    softWrap = false,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.fillMaxWidth()
+                                                )
+                                            }
+                                        }
+                                        // like the add-exam window: the name box, and the date picker under it
+                                        if (editGroup == g) {
+                                            ExamInlineEditor(
+                                                hint = if (g.second.isBlank()) "نام آزمون را وارد کنید..." else "نام جدید را وارد کنید...",
+                                                initialDate = dateOf(g.first, g.second),
+                                                body = body,
+                                                onCancel = { editGroup = null },
+                                                onConfirm = { name, newDate ->
+                                                    if (name.isBlank() && g.second.isBlank()) {
+                                                        // an exam without a name: a date needs a name to belong to
+                                                        if (newDate != null) appToast(context, "ابتدا نام آزمون را وارد کنید...") else editGroup = null
+                                                    } else {
+                                                        onRenameGroup(g, name, newDate)
+                                                        if (name.isNotBlank()) picked = g.first to name
+                                                        editGroup = null
+                                                        menuGroup = null
+                                                    }
+                                                }
                                             )
                                         }
                                     }
