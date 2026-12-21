@@ -113,9 +113,8 @@ private val PageBlack = Color(0xFF000000)     // behind everything
 private val HeaderBg = Color(0xFF000000)      // top bars
 private val ListBg = Color(0xFF0D0D0D)        // score list
 private val ChipBorder = Color(0xFF2A2A2A)    // outline of a score chip
-private val ButtonFill = Color(0xFF1E1E20)    // every button: soft, a little lighter than the page
-private val ButtonBorder = Color(0xFF3A3A3D)  // thin outline of every button
-private val AccentPink = Color(0xFFD946A0)    // outline of the main button
+private val ButtonFill = Color(0xFF313131)    // every button: same grey as the Sonnet pill, no outline
+private val AccentPink = Color(0xFFD946A0)    // outline of the "add to memory" button and the selected option in settings
 private val AccentGreen = Color(0xFF34D399)   // outline of the "average" button
 private val AccentSoft = Color(0xFFF08CC8)    // accent text
 private val ClearText = Color(0xFFFF8A9B)     // "new sheet" text
@@ -877,7 +876,6 @@ private fun GradeSumScreen(
                             .fillMaxHeight()
                             .clip(ButtonShape)
                             .background(ButtonFill)
-                                .border(1.dp, ButtonBorder, ButtonShape)
                             .padding(horizontal = 4.dp, vertical = 8.dp),
                         contentAlignment = Alignment.Center
                     ) {
@@ -1100,7 +1098,6 @@ private fun GradeSumScreen(
                                 .aspectRatio(1f / 0.62f)
                                 .clip(shape)
                                 .background(ButtonFill)
-                                .border(1.dp, ButtonBorder, ButtonShape)
                                 .tapOrLong(
                                     onClick = {
                                         buzzer.tap()
@@ -1139,7 +1136,6 @@ private fun GradeSumScreen(
                     .weight(1f)
                     .clip(shape)
                     .background(ButtonFill)
-                                .border(1.dp, ButtonBorder, ButtonShape)
                     .clickableNoRipple { clearAll() }
                     .padding(vertical = 14.dp),
                 contentAlignment = Alignment.Center
@@ -1155,7 +1151,6 @@ private fun GradeSumScreen(
                     .weight(1f)
                     .clip(shape)
                     .background(ButtonFill)
-                                .border(1.dp, ButtonBorder, ButtonShape)
                     .clickableNoRipple {
                         buzzer.tap()
                         update { it.copy(entries = it.entries.dropLast(1)) }
@@ -1495,7 +1490,6 @@ private fun AppMenuButton(width: androidx.compose.ui.unit.Dp, onHelp: () -> Unit
                 .fillMaxSize()
                 .clip(shape)
                 .background(ButtonFill)
-                                .border(1.dp, ButtonBorder, ButtonShape)
                 .clickableNoRipple { open = true }
                 .padding(horizontal = 10.dp, vertical = 8.dp),
             contentAlignment = Alignment.Center
@@ -1604,9 +1598,9 @@ private fun PillButton(
         modifier = modifier
             .clip(shape)
             .background(background)
-            .then(if (outline != null) Modifier.border(1.5.dp, outline, shape) else Modifier.border(1.dp, ButtonBorder, shape))
+            .then(if (outline != null) Modifier.border(1.5.dp, outline, shape) else Modifier) // only marks the selected option
             .clickableNoRipple(onClick)
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .padding(horizontal = 14.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(
@@ -1639,7 +1633,6 @@ private fun ScoreChips(
                     modifier = Modifier
                         .clip(shape)
                         .background(if (redIdx == i) OverBright else ButtonFill)
-                        .border(1.dp, if (redIdx == i) OverBright else ChipBorder, shape)
                         .pointerInput(i) {
                             detectTapGestures(onLongPress = { onLongPressScore(i) })
                         }
