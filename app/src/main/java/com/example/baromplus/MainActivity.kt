@@ -3174,9 +3174,9 @@ private fun MemoryDialog(
                                                     overflow = TextOverflow.Ellipsis,
                                                     modifier = Modifier.weight(1f)
                                                 )
-                                                // tapped name: edit and delete, in front of it
+                                                // tapped name: edit and delete, in front of it (an exam without a name can only be deleted)
                                                 if (menuGroup == g) {
-                                                    Text(
+                                                    if (g.second.isNotBlank()) Text(
                                                         text = "ویرایش",
                                                         color = MaterialTheme.colorScheme.primary,
                                                         style = body,
