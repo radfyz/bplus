@@ -1545,7 +1545,6 @@ private fun GradeSumScreen(
             onConfirm = { v ->
                 renameSavedName(f, old, v)
                 renamingSaved = null
-                editField = f
             }
         )
     }
@@ -2374,9 +2373,12 @@ private fun NameDialog(
         } else null
     val cancelButton: @Composable () -> Unit = { TextButton(onClick = onDismiss) { Text("لغو", style = body) } }
     val dismissContent: (@Composable () -> Unit)? = if (swapButtons) null else cancelButton
+    var nameMissing by remember { mutableStateOf(false) }
     val confirm = {
         val name = text.trim()
-        if (name.isNotEmpty() || allowBlank) {
+        if (name.isEmpty() && addLabel != null) {
+            nameMissing = true
+        } else if (name.isNotEmpty() || allowBlank) {
             if (dateTouched && name.isNotEmpty()) onDate?.invoke(name, date)
             onConfirm(name)
         }
@@ -2384,7 +2386,19 @@ private fun NameDialog(
 
     AppDialog(
         onDismissRequest = onDismiss,
-        title = { Text(title, style = body) },
+        title = {
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(title, style = body)
+                // left side (the end side in RTL)
+                Text(
+                    text = if (nameMissing) "نام را وارد کنید..." else "",
+                    style = body.copy(fontSize = body.fontSize * 0.8f),
+                    color = MaterialTheme.colorScheme.error,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.End,
+                    modifier = Modifier.weight(1f).padding(start = 8.dp)
+                )
+            }
+        },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 OutlinedTextField(
@@ -2392,6 +2406,7 @@ private fun NameDialog(
                     onValueChange = {
                         val v = it.take(limit)
                         if (v != text) typed = true
+                        nameMissing = false
                         text = v
                     },
                     singleLine = true,
@@ -2799,7 +2814,10 @@ private fun MemoryDialog(
     val avgColor = AccentSoft
     // only the papers of the school that is selected now
     val shown = memory.withIndex().filter { it.value.school == school }
-    val groups = shown.map { it.value.cls to it.value.exam }.distinct()
+    val allGroups = shown.map { it.value.cls to it.value.exam }.distinct()
+    var query by remember { mutableStateOf("") }
+    val groups = if (query.isBlank()) allGroups
+        else allGroups.filter { searchKey(groupLabel(it)).contains(searchKey(query)) }
     var picked by remember { mutableStateOf<Pair<String, String>?>(if (curKey in groups) curKey else groups.lastOrNull()) }
     var confirmDelete by remember { mutableStateOf(false) }
     // exam name tapped: its options (edit / delete) show next to it; the edit box opens under it
@@ -2849,7 +2867,7 @@ private fun MemoryDialog(
             BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
                 val availPx = with(LocalDensity.current) { maxWidth.toPx() }
                 val probe = TextStyle(fontFamily = AppFont, fontSize = baseSize.sp, fontWeight = FontWeight.Normal)
-                val widest = groups.maxOfOrNull { g ->
+                val widest = allGroups.maxOfOrNull { g ->
                     listOf(groupTitle(g, true), groupInfo(g)).maxOf { line ->
                         textMeasurer.measure(
                             text = withBoldNumbers(line),
@@ -2865,6 +2883,30 @@ private fun MemoryDialog(
                 CompositionLocalProvider(LocalTextSize provides baseSize * scale) {
                     val body = TextStyle(fontFamily = AppFont, fontSize = LocalTextSize.current.sp, fontWeight = FontWeight.Bold)
                     Column(modifier = Modifier.fillMaxWidth()) {
+                        // search box: filters the exams by name
+                        if (allGroups.isNotEmpty()) {
+                            OutlinedTextField(
+                                value = query,
+                                onValueChange = {
+                                    query = it.take(40)
+                                    confirmDelete = false
+                                    menuGroup = null
+                                    editGroup = null
+                                    delGroup = null
+                                },
+                                singleLine = true,
+                                textStyle = body.copy(fontFamily = HelpFont, fontWeight = FontWeight.Light),
+                                leadingIcon = { SearchIcon(MaterialTheme.colorScheme.onSurfaceVariant, Modifier.size(22.dp)) },
+                                placeholder = {
+                                    Text(
+                                        "نام آزمون را وارد کنید...",
+                                        style = body.copy(fontFamily = HelpFont),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                },
+                                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
+                            )
+                        }
                         // the school name on top (nothing when no school is set)
                         if (school.isNotBlank()) {
                             Text(
@@ -2876,7 +2918,11 @@ private fun MemoryDialog(
                             )
                         }
                         if (sel == null) {
-                            Text("حافظه خالیه. جمع هر برگه رو با «افزودن به حافظه» ذخیره کن.", style = body)
+                            Text(
+                                if (allGroups.isEmpty()) "حافظه خالیه. جمع هر برگه رو با «افزودن به حافظه» ذخیره کن."
+                                else "آزمونی با این نام پیدا نشد.",
+                                style = body
+                            )
                         } else {
                             // only this part scrolls: the exams (and, in the list page, the saved papers)
                             Column(
