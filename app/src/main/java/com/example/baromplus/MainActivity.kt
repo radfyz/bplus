@@ -1798,6 +1798,9 @@ private fun VoiceDialog(limit: Int, onDismiss: () -> Unit, onConfirm: (List<Int>
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, "fa-IR")
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "fa-IR")
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
+            // keep listening 5 extra seconds after a pause before the list comes up for confirmation
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 5000L + 2000L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 5000L + 1500L)
             putExtra(RecognizerIntent.EXTRA_PROMPT, "نمره\u200cها را بگو، مثلاً: هفده، پانزده و نیم، بیست")
         }
         try {
