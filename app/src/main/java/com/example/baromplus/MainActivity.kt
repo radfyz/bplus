@@ -165,21 +165,21 @@ private val ButtonRadius = 20.dp
 // Buttons are fully rounded (a pill), like the message box of the Claude chat.
 private val ButtonShape = RoundedCornerShape(percent = 50)
 
-// All text uses Vazirmatn Light Text (res/font/vazirmatn_light_text.ttf); numbers use Vazirmatn Light Numeric
-// (res/font/vazirmatn_light_numeric.ttf). Both are single-weight files, so every weight maps to the same file
+// All text uses Vazirmatn Text (res/font/vazirmatn_text.ttf); numbers use Vazirmatn Numeric
+// (res/font/vazirmatn_numeric.ttf). Both are single-weight files, so every weight maps to the same file
 // (no synthetic bold).
 private val LetterFont = FontFamily(
-    Font(R.font.vazirmatn_light_text, FontWeight.Normal),
-    Font(R.font.vazirmatn_light_text, FontWeight.Bold)
+    Font(R.font.vazirmatn_text, FontWeight.Normal),
+    Font(R.font.vazirmatn_text, FontWeight.Bold)
 )
 private val NumberFont = FontFamily(
-    Font(R.font.vazirmatn_light_numeric, FontWeight.Normal),
-    Font(R.font.vazirmatn_light_numeric, FontWeight.Bold)
+    Font(R.font.vazirmatn_numeric, FontWeight.Normal),
+    Font(R.font.vazirmatn_numeric, FontWeight.Bold)
 )
 
 private val AppFont = LetterFont
 
-// Every Material text style (buttons, dialogs, text fields, placeholders) uses Vazirmatn Light Text.
+// Every Material text style (buttons, dialogs, text fields, placeholders) uses Vazirmatn Text.
 private fun appTypography(): androidx.compose.material3.Typography {
     val d = androidx.compose.material3.Typography()
     fun TextStyle.f() = copy(fontFamily = AppFont, fontWeight = FontWeight.Normal)
@@ -192,7 +192,7 @@ private fun appTypography(): androidx.compose.material3.Typography {
     )
 }
 
-// Letters use Vazirmatn Light Text, numbers (digits, decimal point, "+" and the thin space) use Vazirmatn Light Numeric.
+// Letters use Vazirmatn Text, numbers (digits, decimal point, "+" and the thin space) use Vazirmatn Numeric.
 private fun isDigit(c: Char) = c in '0'..'9' || c in '۰'..'۹' || c in '٠'..'٩'
 
 private fun isNumberChar(c: Char) = isDigit(c) || c == '٫' || c == '+' || c == '\u2009'
@@ -220,7 +220,7 @@ private fun withNumberFont(s: String): AnnotatedString = buildAnnotatedString {
     }
 }
 
-// Bottom messages: a toast with the app's own fonts (Vazirmatn Light Text letters, Vazirmatn Light Numeric numbers).
+// Bottom messages: a toast with the app's own fonts (Vazirmatn Text letters, Vazirmatn Numeric numbers).
 private class ToastFontSpan(private val tf: android.graphics.Typeface) : android.text.style.MetricAffectingSpan() {
     override fun updateDrawState(p: android.text.TextPaint) { p.typeface = tf }
     override fun updateMeasureState(p: android.text.TextPaint) { p.typeface = tf }
@@ -228,8 +228,8 @@ private class ToastFontSpan(private val tf: android.graphics.Typeface) : android
 
 @Suppress("DEPRECATION")
 private fun appToast(context: android.content.Context, msg: String, long: Boolean = false) {
-    val letters = androidx.core.content.res.ResourcesCompat.getFont(context, R.font.vazirmatn_light_text) ?: android.graphics.Typeface.DEFAULT
-    val numbers = androidx.core.content.res.ResourcesCompat.getFont(context, R.font.vazirmatn_light_numeric) ?: android.graphics.Typeface.DEFAULT
+    val letters = androidx.core.content.res.ResourcesCompat.getFont(context, R.font.vazirmatn_text) ?: android.graphics.Typeface.DEFAULT
+    val numbers = androidx.core.content.res.ResourcesCompat.getFont(context, R.font.vazirmatn_numeric) ?: android.graphics.Typeface.DEFAULT
     val sp = android.text.SpannableString(msg)
     sp.setSpan(ToastFontSpan(letters), 0, msg.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
     var i = 0
@@ -297,7 +297,7 @@ private fun Text(
 }
 
 // Every piece of text uses this one size. It is the largest size at which a row of
-// five scores still fits the screen width (a row is about 17.8 em wide in Vazirmatn Light Numeric).
+// five scores still fits the screen width (a row is about 17.8 em wide in Vazirmatn Numeric).
 private val LocalTextSize = compositionLocalOf { 19f }
 
 // Text-size levels chosen in the settings: 0 = small, 1 = medium, 2 = large.
@@ -832,6 +832,19 @@ private fun GradeSumScreen(
     var showPhotos by remember { mutableStateOf(false) }
     // message above the camera icon while the total is still zero
     var cameraHint by remember { mutableStateOf(false) }
+    // custom message bar (same place as the other bars above the keys); every new message restarts the timer
+    var notice by remember { mutableStateOf<String?>(null) }
+    var noticeId by remember { mutableIntStateOf(0) }
+    fun showNotice(msg: String) {
+        notice = msg
+        noticeId++
+    }
+    LaunchedEffect(noticeId) {
+        if (notice != null) {
+            delay(6000)
+            notice = null
+        }
+    }
     // camera tapped with no student name: the name box's hint turns white (0 = normal; each tap restarts the timer)
     var nameWarn by remember { mutableIntStateOf(0) }
     LaunchedEffect(nameWarn) {
@@ -1011,7 +1024,7 @@ private fun GradeSumScreen(
         memMark = null
         editing = cur to m
         showMemory = false
-        appToast(context, "نمره‌ها در صفحه اصلی‌اند؛ بعد از ویرایش «ذخیره\u0654 ویرایش» را بزن", true)
+        showNotice("نمره‌ها در صفحه اصلی‌اند؛ بعد از ویرایش «ذخیره\u0654 ویرایش» را بزن")
     }
 
     fun clearAll() {
@@ -1290,6 +1303,24 @@ private fun GradeSumScreen(
             }
         }
 
+        // Custom message bar (same place and text size as the other bars)
+        notice?.let { msg ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .background(Color(0xFF262626))
+                    .padding(horizontal = 14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = msg,
+                    color = Color.White,
+                    style = TextStyle(fontFamily = AppFont, fontSize = (LocalTextSize.current * 0.6f).sp, fontWeight = FontWeight.Bold)
+                )
+            }
+        }
+
         // Restore bar: fades after a few seconds (or when you tap a new score)
         val restore = cleared?.takeIf { it.first == cur }?.second
         if (restore != null) {
@@ -1498,6 +1529,9 @@ private fun GradeSumScreen(
                     showMemory = true
                 } else if (sheet.entries.isEmpty()) {
                     cameraHint = true
+                } else if (listOf(school, cls, exam).count { it.isNotBlank() } in 1..2) {
+                    // school, class and exam go together: one or two of them alone cannot be saved
+                    showNotice("نام مدرسه، کلاس و آزمون باید هر سه وارد شوند...")
                 } else if (sheet.photos.isNotEmpty() && sheet.student.isBlank()) {
                     // a paper with a picture needs a name, so it can be found later
                     update { it.copy(student = "") }
