@@ -846,7 +846,7 @@ private fun GradeSumScreen(
             notice = null
         }
     }
-    // camera tapped with no student name: the name box's hint turns white (0 = normal; each tap restarts the timer)
+    // camera tapped with no student name: the name box's hint turns white and is typed out (0 = normal; each tap restarts it)
     var nameWarn by remember { mutableIntStateOf(0) }
     // the white hint is typed out letter by letter (typewriter, starting from the right) on every such tap
     val nameHint = "نام دانش‌آموز رو بنویس..."
@@ -857,13 +857,10 @@ private fun GradeSumScreen(
                 nameHintShown = n
                 delay(50)
             }
-        } else nameHintShown = nameHint.length
-    }
-    LaunchedEffect(nameWarn) {
-        if (nameWarn > 0) {
-            delay(6000)
+            // the typed hint stays white for half a second, then goes back to the dim color
+            delay(500)
             nameWarn = 0
-        }
+        } else nameHintShown = nameHint.length
     }
     var pendingPhoto by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingCur by rememberSaveable { mutableStateOf(0) }
