@@ -2269,7 +2269,9 @@ private fun MemoryDialog(
                                         Row(verticalAlignment = Alignment.CenterVertically) {
                                             // tap a score: its typed scores open (or close) under it
                                             Text(
-                                                text = "${(k + 1).toString().toFa()}) ${fmtTotal(iv.value.score)}",
+                                                text = "${(k + 1).toString().toFa()}) ${fmtTotal(iv.value.score)}" +
+                                                    // how many scores were added up (nothing for papers saved before this was stored)
+                                                    if (iv.value.entries.isEmpty()) "" else " (${iv.value.entries.size.toString().toFa()} مورد)",
                                                 style = body,
                                                 modifier = Modifier
                                                     .weight(1f)
