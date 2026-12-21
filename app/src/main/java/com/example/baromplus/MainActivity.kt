@@ -1204,18 +1204,26 @@ private fun GradeSumScreen(
                     )
                 }
             }
-            // camera message: bottom-left corner of the score box, just above the camera icon below it
-            if (cameraHint && sheet.entries.isEmpty()) {
-                LaunchedEffect(Unit) {
-                    delay(6000)
-                    cameraHint = false
-                }
+        }
+
+        // Hint bar (same place and text size as the restore bar): camera or "add to memory" pressed before any score
+        if (cameraHint && sheet.entries.isEmpty()) {
+            LaunchedEffect(Unit) {
+                delay(6000)
+                cameraHint = false
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .background(Color(0xFF262626))
+                    .padding(horizontal = 14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Text(
                     text = "ابتدا نمره‌ها را وارد کنید...",
-                    color = Ink.copy(alpha = 0.85f),
-                    textAlign = androidx.compose.ui.text.style.TextAlign.Left,
-                    modifier = Modifier.align(Alignment.BottomEnd).padding(horizontal = 12.dp, vertical = 6.dp),
-                    style = TextStyle(fontFamily = AppFont, fontSize = (LocalTextSize.current * 0.65f).sp, fontWeight = FontWeight.Bold)
+                    color = Color.White,
+                    style = TextStyle(fontFamily = AppFont, fontSize = (LocalTextSize.current * 0.6f).sp, fontWeight = FontWeight.Bold)
                 )
             }
         }
@@ -1234,7 +1242,7 @@ private fun GradeSumScreen(
                 Text(
                     text = "همه\u0654 نمره‌ها پاک شد",
                     color = Color.White,
-                    style = TextStyle(fontFamily = AppFont, fontSize = (LocalTextSize.current * 0.5f).sp, fontWeight = FontWeight.Bold)
+                    style = TextStyle(fontFamily = AppFont, fontSize = (LocalTextSize.current * 0.6f).sp, fontWeight = FontWeight.Bold)
                 )
                 TextButton(onClick = {
                     buzzer.tap()
@@ -1423,7 +1431,7 @@ private fun GradeSumScreen(
                     memListOnly = true
                     showMemory = true
                 } else if (sheet.entries.isEmpty()) {
-                    appToast(context, "اول نمره وارد کن")
+                    cameraHint = true
                 } else {
                     buzzer.tap()
                     val ed = editing?.takeIf { it.first == cur }
