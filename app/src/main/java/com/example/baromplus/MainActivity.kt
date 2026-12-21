@@ -1376,7 +1376,7 @@ private fun GradeSumScreen(
                     decorationBox = { inner ->
                         if (sheet.student.isEmpty()) {
                             Text(
-                                text = "نام دانش‌آموز وارد شود...",
+                                text = "نام دانش‌آموز رو بنویس...",
                                 color = if (nameWarn > 0) Color(0xFFFFD60A) else sumText.copy(alpha = 0.5f),
                                 // nameStyle carries its own color, so the hint color has to replace it
                                 style = nameStyle.copy(color = if (nameWarn > 0) Color(0xFFFFD60A) else sumText.copy(alpha = 0.5f))
