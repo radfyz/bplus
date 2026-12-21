@@ -2401,22 +2401,31 @@ private fun NameDialog(
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                OutlinedTextField(
-                    value = text,
-                    onValueChange = {
-                        val v = it.take(limit)
-                        if (v != text) typed = true
-                        nameMissing = false
-                        text = v
-                    },
-                    singleLine = true,
-                    leadingIcon = if (searchable) {
-                        @Composable { SearchIcon(MaterialTheme.colorScheme.onSurfaceVariant, Modifier.size(22.dp)) }
-                    } else null,
-                    textStyle = body.copy(fontFamily = HelpFont, fontWeight = FontWeight.Light),
-                    modifier = Modifier.onFocusChanged { focused = it.isFocused },
-                    placeholder = hintContent
-                )
+                val onText: (String) -> Unit = {
+                    val v = it.take(limit)
+                    if (v != text) typed = true
+                    nameMissing = false
+                    text = v
+                }
+                if (searchable) {
+                    SearchBox(
+                        value = text,
+                        onValueChange = onText,
+                        hint = if (focused) null else addHint,
+                        style = body,
+                        modifier = Modifier.width(280.dp),
+                        fieldModifier = Modifier.onFocusChanged { focused = it.isFocused }
+                    )
+                } else {
+                    OutlinedTextField(
+                        value = text,
+                        onValueChange = onText,
+                        singleLine = true,
+                        textStyle = body.copy(fontFamily = HelpFont, fontWeight = FontWeight.Light),
+                        modifier = Modifier.onFocusChanged { focused = it.isFocused },
+                        placeholder = hintContent
+                    )
+                }
                 if (dateEnabled) {
                     // optional exam date (Persian calendar)
                     Row(
@@ -2531,6 +2540,58 @@ private fun NameDialog(
 
 // same letters and digits for searching, whatever keyboard typed them
 private fun searchKey(s: String): String = normalizeNumber(s).replace('ي', 'ی').replace('ك', 'ک').lowercase()
+
+// A search box 45 dp high (20% lower than the standard 56 dp text field).
+@Composable
+private fun SearchBox(
+    value: String,
+    onValueChange: (String) -> Unit,
+    hint: String?,
+    style: TextStyle,
+    modifier: Modifier = Modifier,
+    fieldModifier: Modifier = Modifier
+) {
+    var active by remember { mutableStateOf(false) }
+    BasicTextField(
+        value = value,
+        onValueChange = onValueChange,
+        singleLine = true,
+        textStyle = style.copy(
+            fontFamily = HelpFont,
+            fontWeight = FontWeight.Light,
+            color = MaterialTheme.colorScheme.onSurface
+        ),
+        cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary),
+        modifier = modifier.then(fieldModifier).onFocusChanged { active = it.isFocused },
+        decorationBox = { inner ->
+            Row(
+                modifier = Modifier
+                    .heightIn(min = 45.dp)
+                    .border(
+                        width = if (active) 2.dp else 1.dp,
+                        color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                        shape = androidx.compose.foundation.shape.RoundedCornerShape(4.dp)
+                    )
+                    .padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                SearchIcon(MaterialTheme.colorScheme.onSurfaceVariant, Modifier.size(22.dp))
+                Box(modifier = Modifier.weight(1f).padding(start = 12.dp)) {
+                    if (value.isEmpty() && hint != null) {
+                        Text(
+                            hint,
+                            style = style.copy(fontFamily = HelpFont),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    inner()
+                }
+            }
+        }
+    )
+}
 
 @Composable
 private fun SearchIcon(color: Color, modifier: Modifier = Modifier) {
@@ -2854,7 +2915,7 @@ private fun MemoryDialog(
     fun groupInfo(g: Pair<String, String>): String {
         val n = shown.count { it.value.cls == g.first && it.value.exam == g.second }
         val dt = dateOf(g.first, g.second)
-        return "(" + n.toString().toFa() + ")" + if (dt.isNotEmpty()) " (" + dt.toFa() + ")" else ""
+        return "(" + n.toString().toFa() + " مورد)" + if (dt.isNotEmpty()) " (" + dt.toFa() + ")" else ""
     }
 
     AppDialog(
@@ -2885,7 +2946,7 @@ private fun MemoryDialog(
                     Column(modifier = Modifier.fillMaxWidth()) {
                         // search box: filters the exams by name
                         if (allGroups.isNotEmpty()) {
-                            OutlinedTextField(
+                            SearchBox(
                                 value = query,
                                 onValueChange = {
                                     query = it.take(40)
@@ -2894,16 +2955,8 @@ private fun MemoryDialog(
                                     editGroup = null
                                     delGroup = null
                                 },
-                                singleLine = true,
-                                textStyle = body.copy(fontFamily = HelpFont, fontWeight = FontWeight.Light),
-                                leadingIcon = { SearchIcon(MaterialTheme.colorScheme.onSurfaceVariant, Modifier.size(22.dp)) },
-                                placeholder = {
-                                    Text(
-                                        "نام آزمون را وارد کنید...",
-                                        style = body.copy(fontFamily = HelpFont),
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                },
+                                hint = "نام آزمون را وارد کنید...",
+                                style = body,
                                 modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
                             )
                         }
