@@ -393,7 +393,7 @@ private data class MemUndo(
 )
 
 private fun groupLabel(g: Pair<String, String>): String =
-    listOf(g.first, g.second).filter { it.isNotBlank() }.joinToString("/").ifEmpty { "بدون نام" }
+    listOf(g.first, g.second).filter { it.isNotBlank() }.joinToString("/ ").ifEmpty { "بدون نام" }
 
 // ---- Persian (Jalali) calendar: dates are kept as "1405/09/28" ----
 private val JALALI_MONTHS = listOf(
@@ -1496,6 +1496,7 @@ private fun GradeSumScreen(
             initialDate = if (f == 2) examDateOf(cls, exam) else "",
             onDate = { n, d -> setExamDate(n, d) },
             savedExtra = { n -> if (f == 2) dayMonthFa(examDateOf(cls, n)) else "" },
+            searchable = f == 2,
             addHint = when (f) {
                 0 -> "نام مدرسه را وارد کنید..."
                 1 -> "نام کلاس را وارد کنید..."
@@ -2350,10 +2351,15 @@ private fun NameDialog(
     initialDate: String = "",
     onDate: ((String, String) -> Unit)? = null,
     savedExtra: (String) -> String = { "" },
+    searchable: Boolean = false,
     onDismiss: () -> Unit,
     onConfirm: (String) -> Unit
 ) {
     var text by remember { mutableStateOf(initial) }
+    // the saved list is filtered only by what is typed now, not by the name already in the box
+    var typed by remember { mutableStateOf(false) }
+    val shownSaved = if (searchable && typed && text.isNotBlank())
+        saved.filter { searchKey(it).contains(searchKey(text)) } else saved
     // optional exam date; only saved if the person actually picked or cleared it
     var date by remember { mutableStateOf(initialDate) }
     var dateTouched by remember { mutableStateOf(false) }
@@ -2383,8 +2389,15 @@ private fun NameDialog(
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 OutlinedTextField(
                     value = text,
-                    onValueChange = { text = it.take(limit) },
+                    onValueChange = {
+                        val v = it.take(limit)
+                        if (v != text) typed = true
+                        text = v
+                    },
                     singleLine = true,
+                    leadingIcon = if (searchable) {
+                        @Composable { SearchIcon(MaterialTheme.colorScheme.onSurfaceVariant, Modifier.size(22.dp)) }
+                    } else null,
                     textStyle = body.copy(fontFamily = HelpFont, fontWeight = FontWeight.Light),
                     modifier = Modifier.onFocusChanged { focused = it.isFocused },
                     placeholder = hintContent
@@ -2430,7 +2443,7 @@ private fun NameDialog(
                                 .heightIn(max = 180.dp)
                                 .verticalScroll(rememberScrollState())
                         ) {
-                            saved.forEach { s ->
+                            shownSaved.forEach { s ->
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Text(
                                         text = s.ifEmpty { "بدون نام" } + savedExtra(s).let { if (it.isEmpty()) "" else " – $it" },
@@ -2497,6 +2510,28 @@ private fun NameDialog(
                 // add-exam window: with a name typed, this first confirm already registers the exam
                 if (addLabel != null && text.trim().isNotEmpty()) confirm()
             }
+        )
+    }
+}
+
+// same letters and digits for searching, whatever keyboard typed them
+private fun searchKey(s: String): String = normalizeNumber(s).replace('ي', 'ی').replace('ك', 'ک').lowercase()
+
+@Composable
+private fun SearchIcon(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val w = size.minDimension * 0.1f
+        drawCircle(
+            color = color,
+            radius = size.minDimension * 0.3f,
+            center = androidx.compose.ui.geometry.Offset(size.width * 0.42f, size.height * 0.42f),
+            style = androidx.compose.ui.graphics.drawscope.Stroke(width = w)
+        )
+        drawLine(
+            color = color,
+            start = androidx.compose.ui.geometry.Offset(size.width * 0.64f, size.height * 0.64f),
+            end = androidx.compose.ui.geometry.Offset(size.width * 0.9f, size.height * 0.9f),
+            strokeWidth = w
         )
     }
 }
@@ -2794,15 +2829,14 @@ private fun MemoryDialog(
     val scores = items.map { it.value.score }
     val textMeasurer = rememberTextMeasurer()
 
-    // every exam: the name line "class – exam (count)" and, under it, the date line "(date)"
-    fun groupTitle(g: Pair<String, String>, mark: Boolean): String {
-        val n = shown.count { it.value.cls == g.first && it.value.exam == g.second }
-        return (if (mark) "✓ " else "") + groupLabel(g) + " (" + n.toString().toFa() + ")"
-    }
+    // every exam: the name line "class/ exam" and, under it, "(count)" followed by "(date)" if it has one
+    fun groupTitle(g: Pair<String, String>, mark: Boolean): String =
+        (if (mark) "✓ " else "") + groupLabel(g)
 
-    fun groupDate(g: Pair<String, String>): String {
+    fun groupInfo(g: Pair<String, String>): String {
+        val n = shown.count { it.value.cls == g.first && it.value.exam == g.second }
         val dt = dateOf(g.first, g.second)
-        return if (dt.isNotEmpty()) "(" + dt.toFa() + ")" else ""
+        return "(" + n.toString().toFa() + ")" + if (dt.isNotEmpty()) " (" + dt.toFa() + ")" else ""
     }
 
     AppDialog(
@@ -2816,7 +2850,7 @@ private fun MemoryDialog(
                 val availPx = with(LocalDensity.current) { maxWidth.toPx() }
                 val probe = TextStyle(fontFamily = AppFont, fontSize = baseSize.sp, fontWeight = FontWeight.Normal)
                 val widest = groups.maxOfOrNull { g ->
-                    listOf(groupTitle(g, true), groupDate(g)).filter { it.isNotEmpty() }.maxOf { line ->
+                    listOf(groupTitle(g, true), groupInfo(g)).maxOf { line ->
                         textMeasurer.measure(
                             text = withBoldNumbers(line),
                             style = probe,
@@ -2853,7 +2887,7 @@ private fun MemoryDialog(
                             ) {
                                 // pick the exam
                                 groups.forEach { g ->
-                                    val dt = groupDate(g)
+                                    val info = groupInfo(g)
                                     Column(modifier = Modifier.fillMaxWidth()) {
                                         Column(
                                             modifier = Modifier
@@ -2913,17 +2947,15 @@ private fun MemoryDialog(
                                                     )
                                                 }
                                             }
-                                            // the date is always under the exam name, shown in full
-                                            if (dt.isNotEmpty()) {
-                                                Text(
-                                                    text = dt,
-                                                    style = body,
-                                                    maxLines = 1,
-                                                    softWrap = false,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                    modifier = Modifier.fillMaxWidth()
-                                                )
-                                            }
+                                            // the count (and the date) is always under the exam name, shown in full
+                                            Text(
+                                                text = info,
+                                                style = body,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.fillMaxWidth()
+                                            )
                                         }
                                         // like the add-exam window: the name box, and the date picker under it
                                         if (editGroup == g) {
