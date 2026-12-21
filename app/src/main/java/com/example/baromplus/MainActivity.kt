@@ -818,7 +818,7 @@ private fun GradeSumScreen(
     var showPhotos by remember { mutableStateOf(false) }
     // message above the camera icon while the total is still zero
     var cameraHint by remember { mutableStateOf(false) }
-    // camera tapped with no student name: the name box's hint turns yellow (0 = normal; each tap restarts the timer)
+    // camera tapped with no student name: the name box's hint turns white (0 = normal; each tap restarts the timer)
     var nameWarn by remember { mutableIntStateOf(0) }
     LaunchedEffect(nameWarn) {
         if (nameWarn > 0) {
@@ -1377,9 +1377,9 @@ private fun GradeSumScreen(
                         if (sheet.student.isEmpty()) {
                             Text(
                                 text = "نام دانش‌آموز رو بنویس...",
-                                color = if (nameWarn > 0) Color(0xFFFFD60A) else sumText.copy(alpha = 0.5f),
+                                color = if (nameWarn > 0) Color.White else sumText.copy(alpha = 0.5f),
                                 // nameStyle carries its own color, so the hint color has to replace it
-                                style = nameStyle.copy(color = if (nameWarn > 0) Color(0xFFFFD60A) else sumText.copy(alpha = 0.5f))
+                                style = nameStyle.copy(color = if (nameWarn > 0) Color.White else sumText.copy(alpha = 0.5f))
                             )
                         }
                         inner()
@@ -1484,6 +1484,10 @@ private fun GradeSumScreen(
                     showMemory = true
                 } else if (sheet.entries.isEmpty()) {
                     cameraHint = true
+                } else if (sheet.photos.isNotEmpty() && sheet.student.isBlank()) {
+                    // a paper with a picture needs a name, so it can be found later
+                    update { it.copy(student = "") }
+                    nameWarn++
                 } else {
                     buzzer.tap()
                     val ed = editing?.takeIf { it.first == cur }
