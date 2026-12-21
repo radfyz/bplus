@@ -165,21 +165,21 @@ private val ButtonRadius = 20.dp
 // Buttons are fully rounded (a pill), like the message box of the Claude chat.
 private val ButtonShape = RoundedCornerShape(percent = 50)
 
-// All text uses Vazirmatn Text (res/font/vazirmatn_text.ttf); numbers use Vazirmatn Numeric
-// (res/font/vazirmatn_numeric.ttf). Both are single-weight files, so every weight maps to the same file
+// All text uses Vazirmatn Light Text (res/font/vazirmatn_light_text.ttf); numbers use Vazirmatn Light Numeric
+// (res/font/vazirmatn_light_numeric.ttf). Both are single-weight files, so every weight maps to the same file
 // (no synthetic bold).
 private val LetterFont = FontFamily(
-    Font(R.font.vazirmatn_text, FontWeight.Normal),
-    Font(R.font.vazirmatn_text, FontWeight.Bold)
+    Font(R.font.vazirmatn_light_text, FontWeight.Normal),
+    Font(R.font.vazirmatn_light_text, FontWeight.Bold)
 )
 private val NumberFont = FontFamily(
-    Font(R.font.vazirmatn_numeric, FontWeight.Normal),
-    Font(R.font.vazirmatn_numeric, FontWeight.Bold)
+    Font(R.font.vazirmatn_light_numeric, FontWeight.Normal),
+    Font(R.font.vazirmatn_light_numeric, FontWeight.Bold)
 )
 
 private val AppFont = LetterFont
 
-// Every Material text style (buttons, dialogs, text fields, placeholders) uses Vazirmatn Text.
+// Every Material text style (buttons, dialogs, text fields, placeholders) uses Vazirmatn Light Text.
 private fun appTypography(): androidx.compose.material3.Typography {
     val d = androidx.compose.material3.Typography()
     fun TextStyle.f() = copy(fontFamily = AppFont, fontWeight = FontWeight.Normal)
@@ -192,7 +192,7 @@ private fun appTypography(): androidx.compose.material3.Typography {
     )
 }
 
-// Letters use Vazirmatn Text, numbers (digits, decimal point, "+" and the thin space) use Vazirmatn Numeric.
+// Letters use Vazirmatn Light Text, numbers (digits, decimal point, "+" and the thin space) use Vazirmatn Light Numeric.
 private fun isDigit(c: Char) = c in '0'..'9' || c in '۰'..'۹' || c in '٠'..'٩'
 
 private fun isNumberChar(c: Char) = isDigit(c) || c == '٫' || c == '+' || c == '\u2009'
@@ -220,7 +220,7 @@ private fun withNumberFont(s: String): AnnotatedString = buildAnnotatedString {
     }
 }
 
-// Bottom messages: a toast with the app's own fonts (Vazirmatn Text letters, Vazirmatn Numeric numbers).
+// Bottom messages: a toast with the app's own fonts (Vazirmatn Light Text letters, Vazirmatn Light Numeric numbers).
 private class ToastFontSpan(private val tf: android.graphics.Typeface) : android.text.style.MetricAffectingSpan() {
     override fun updateDrawState(p: android.text.TextPaint) { p.typeface = tf }
     override fun updateMeasureState(p: android.text.TextPaint) { p.typeface = tf }
@@ -228,8 +228,8 @@ private class ToastFontSpan(private val tf: android.graphics.Typeface) : android
 
 @Suppress("DEPRECATION")
 private fun appToast(context: android.content.Context, msg: String, long: Boolean = false) {
-    val letters = androidx.core.content.res.ResourcesCompat.getFont(context, R.font.vazirmatn_text) ?: android.graphics.Typeface.DEFAULT
-    val numbers = androidx.core.content.res.ResourcesCompat.getFont(context, R.font.vazirmatn_numeric) ?: android.graphics.Typeface.DEFAULT
+    val letters = androidx.core.content.res.ResourcesCompat.getFont(context, R.font.vazirmatn_light_text) ?: android.graphics.Typeface.DEFAULT
+    val numbers = androidx.core.content.res.ResourcesCompat.getFont(context, R.font.vazirmatn_light_numeric) ?: android.graphics.Typeface.DEFAULT
     val sp = android.text.SpannableString(msg)
     sp.setSpan(ToastFontSpan(letters), 0, msg.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
     var i = 0
@@ -272,10 +272,16 @@ private fun Text(
     softWrap: Boolean = true,
     maxLines: Int = Int.MAX_VALUE,
     onTextLayout: (TextLayoutResult) -> Unit = {},
-    style: TextStyle = LocalTextStyle.current
+    style: TextStyle = LocalTextStyle.current,
+    numbersInTextFont: Boolean = false // true: digits too use the Text font (the app version in the menu)
 ) {
     androidx.compose.material3.Text(
-        text = withNumberFont(text),
+        text = if (numbersInTextFont) {
+            buildAnnotatedString {
+                append(text)
+                addStyle(SpanStyle(fontFamily = LetterFont, fontWeight = FontWeight.Normal), 0, text.length)
+            }
+        } else withNumberFont(text),
         modifier = modifier,
         color = color,
         textAlign = textAlign ?: if (LocalInDialog.current) TextAlign.Right else null,
@@ -291,7 +297,7 @@ private fun Text(
 }
 
 // Every piece of text uses this one size. It is the largest size at which a row of
-// five scores still fits the screen width (a row is about 17.8 em wide in Vazirmatn Numeric).
+// five scores still fits the screen width (a row is about 17.8 em wide in Vazirmatn Light Numeric).
 private val LocalTextSize = compositionLocalOf { 19f }
 
 // Text-size levels chosen in the settings: 0 = small, 1 = medium, 2 = large.
@@ -2030,7 +2036,7 @@ private fun AppMenuButton(width: androidx.compose.ui.unit.Dp, onHelp: () -> Unit
                 }
             )
             DropdownMenuItem(
-                text = { Text("نسخه\u0654 اپ: $version", style = itemStyle) },
+                text = { Text("نسخه\u0654 اپ: $version", style = itemStyle, numbersInTextFont = true) },
                 enabled = false,
                 onClick = {}
             )
