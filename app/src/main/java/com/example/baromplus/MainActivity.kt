@@ -1666,7 +1666,6 @@ private fun PillButton(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 // One score in its own button-like box. Long-press: onLongPress (the caller turns it red, then deletes it).
 @Composable
 private fun ScoreChip(c: Int, red: Boolean, key: Any, onLongPress: () -> Unit) {
@@ -1701,6 +1700,7 @@ private fun ScorePlus() {
     )
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ScoreChips(
     entries: List<Int>,
