@@ -209,6 +209,47 @@ private fun withBoldNumbers(s: String): AnnotatedString = buildAnnotatedString {
     }
 }
 
+// Bottom messages: a toast with the app's own fonts (Vazir Regular letters, Vazir Bold numbers).
+private class ToastFontSpan(private val tf: android.graphics.Typeface) : android.text.style.MetricAffectingSpan() {
+    override fun updateDrawState(p: android.text.TextPaint) { p.typeface = tf }
+    override fun updateMeasureState(p: android.text.TextPaint) { p.typeface = tf }
+}
+
+@Suppress("DEPRECATION")
+private fun appToast(context: android.content.Context, msg: String, long: Boolean = false) {
+    val regular = androidx.core.content.res.ResourcesCompat.getFont(context, R.font.vazir_text) ?: android.graphics.Typeface.DEFAULT
+    val bold = androidx.core.content.res.ResourcesCompat.getFont(context, R.font.vazir_bold) ?: android.graphics.Typeface.DEFAULT_BOLD
+    val sp = android.text.SpannableString(msg)
+    sp.setSpan(ToastFontSpan(regular), 0, msg.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+    var i = 0
+    while (i < msg.length) {
+        if (isNumberChar(msg[i])) {
+            var j = i
+            while (j < msg.length && isNumberChar(msg[j])) j++
+            sp.setSpan(ToastFontSpan(bold), i, j, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            i = j
+        } else i++
+    }
+    val d = context.resources.displayMetrics.density
+    val tv = android.widget.TextView(context).apply {
+        text = sp
+        setTextColor(android.graphics.Color.WHITE)
+        textSize = 15f
+        gravity = android.view.Gravity.CENTER
+        textDirection = android.view.View.TEXT_DIRECTION_RTL
+        setPadding((20 * d).toInt(), (12 * d).toInt(), (20 * d).toInt(), (12 * d).toInt())
+        background = android.graphics.drawable.GradientDrawable().apply {
+            setColor(0xE6323232.toInt())
+            cornerRadius = 24 * d
+        }
+    }
+    Toast(context).apply {
+        view = tv
+        duration = if (long) Toast.LENGTH_LONG else Toast.LENGTH_SHORT
+        setGravity(android.view.Gravity.BOTTOM or android.view.Gravity.CENTER_HORIZONTAL, 0, (72 * d).toInt())
+    }.show()
+}
+
 // Every Text in this file goes through here, so the rule above applies everywhere.
 @Composable
 private fun Text(
@@ -756,7 +797,7 @@ private fun GradeSumScreen(
                         sheets[pendingCur] = sheets[pendingCur].copy(photos = sheets[pendingCur].photos + name)
                     } else {
                         f.delete()
-                        Toast.makeText(context, "عکس ذخیره نشد", Toast.LENGTH_SHORT).show()
+                        appToast(context, "عکس ذخیره نشد")
                     }
                 }
             } else {
@@ -845,13 +886,18 @@ private fun GradeSumScreen(
 
 
     fun startCamera() {
+        // no score typed yet (total is zero): a picture needs scores first
+        if (sheet.entries.isEmpty()) {
+            appToast(context, "ابتدا نمره(ها) را وارد کنید")
+            return
+        }
         // once the name box is on screen (a score is typed), the name must be filled in before a picture
         if (sheet.entries.isNotEmpty() && sheet.student.isBlank()) {
-            Toast.makeText(context, "ابتدا نام دانش‌آموز را وارد کنید", Toast.LENGTH_SHORT).show()
+            appToast(context, "ابتدا نام دانش‌آموز را وارد کنید")
             return
         }
         if (sheet.photos.size >= MAX_PHOTOS) {
-            Toast.makeText(context, "حداکثر ${MAX_PHOTOS.toString().toFa()} عکس برای هر برگه", Toast.LENGTH_SHORT).show()
+            appToast(context, "حداکثر ${MAX_PHOTOS.toString().toFa()} عکس برای هر برگه")
             return
         }
         val name = "p_${System.currentTimeMillis()}.jpg"
@@ -865,7 +911,7 @@ private fun GradeSumScreen(
         } catch (e: Exception) {
             pendingPhoto = null
             f.delete()
-            Toast.makeText(context, "دوربین پیدا نشد", Toast.LENGTH_SHORT).show()
+            appToast(context, "دوربین پیدا نشد")
         }
     }
 
@@ -886,7 +932,7 @@ private fun GradeSumScreen(
         memMark = null
         editing = cur to m
         showMemory = false
-        Toast.makeText(context, "نمره‌ها در صفحه اصلی‌اند؛ بعد از ویرایش «ذخیره\u0654 ویرایش» را بزن", Toast.LENGTH_LONG).show()
+        appToast(context, "نمره‌ها در صفحه اصلی‌اند؛ بعد از ویرایش «ذخیره\u0654 ویرایش» را بزن", true)
     }
 
     fun clearAll() {
@@ -1236,7 +1282,7 @@ private fun GradeSumScreen(
                         detectTapGestures(onLongPress = {
                             buzzer.strong()
                             clipboard.setText(AnnotatedString(plainTotal(total)))
-                            Toast.makeText(context, "کپی شد", Toast.LENGTH_SHORT).show()
+                            appToast(context, "کپی شد")
                         })
                     }
             ) {
@@ -1311,7 +1357,7 @@ private fun GradeSumScreen(
                     memListOnly = true
                     showMemory = true
                 } else if (sheet.entries.isEmpty()) {
-                    Toast.makeText(context, "اول نمره وارد کن", Toast.LENGTH_SHORT).show()
+                    appToast(context, "اول نمره وارد کن")
                 } else {
                     buzzer.tap()
                     val ed = editing?.takeIf { it.first == cur }
@@ -1816,7 +1862,7 @@ private fun AppMenuButton(width: androidx.compose.ui.unit.Dp, onHelp: () -> Unit
                     try {
                         context.startActivity(intent)
                     } catch (e: ActivityNotFoundException) {
-                        Toast.makeText(context, CONTACT_EMAIL, Toast.LENGTH_LONG).show()
+                        appToast(context, CONTACT_EMAIL, true)
                     }
                 }
             )
@@ -2794,7 +2840,7 @@ private fun MemoryDialog(
                                                         onLongPressScore = { ei ->
                                                             if (redEntry == null) {
                                                                 if (iv.value.entries.size <= 1) {
-                                                                    Toast.makeText(context, "برای پاک کردن این برگه، «حذف» رو بزن", Toast.LENGTH_SHORT).show()
+                                                                    appToast(context, "برای پاک کردن این برگه، «حذف» رو بزن")
                                                                 } else {
                                                                     onBuzz()
                                                                     redEntry = iv.index to ei
