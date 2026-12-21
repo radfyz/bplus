@@ -28,6 +28,29 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.input.ImeAction
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.media.ExifInterface
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.ContentScale
+import androidx.core.content.FileProvider
+import kotlinx.coroutines.launch
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.ui.geometry.Offset
@@ -291,7 +314,15 @@ private fun parseCenti(raw: String, maxValue: Double): Int? {
 private fun parseKey(raw: String): Int? = parseCenti(raw, 9.99)
 
 // ---------- data ----------
-private data class Sheet(val name: String, val entries: List<Int>, val maxQ: Int)
+// "photos" are the file names of the pictures taken of the paper (kept until the sheet is added to memory).
+private data class Sheet(
+    val name: String,
+    val entries: List<Int>,
+    val maxQ: Int,
+    val photos: List<String> = emptyList(),
+    // the name of the student whose paper this is (asked for once the first score is typed)
+    val student: String = ""
+)
 
 // One saved paper: its total, tagged with the class and exam that were set at the time.
 // "entries" are the scores that were typed on the main screen and added up to the total
@@ -301,7 +332,9 @@ private data class Mem(
     val cls: String,
     val exam: String,
     val score: Int,
-    val entries: List<Int> = emptyList()
+    val entries: List<Int> = emptyList(),
+    val photos: List<String> = emptyList(),
+    val student: String = ""
 )
 
 // What a memory delete removed: the papers with their old positions, plus the exam's date if the whole exam went.
@@ -434,9 +467,9 @@ private fun snapToDb(db: BaromDb, s: Snap) {
     db.runInTransaction(Runnable {
         d.clearSheets(); d.clearEntries(); d.clearMemory(); d.clearSchools()
         d.clearClasses(); d.clearExams(); d.clearExamDates(); d.clearState()
-        d.putSheets(s.sheets.mapIndexed { i, sh -> SheetRow(i, sh.name, sh.maxQ) })
+        d.putSheets(s.sheets.mapIndexed { i, sh -> SheetRow(i, sh.name, sh.maxQ, sh.photos.joinToString(","), sh.student) })
         d.putEntries(s.sheets.flatMapIndexed { i, sh -> sh.entries.mapIndexed { j, v -> EntryRow(i, j, v) } })
-        d.putMemory(s.memory.mapIndexed { i, m -> MemRow(i, m.school, m.cls, m.exam, m.score, m.entries.joinToString(",")) })
+        d.putMemory(s.memory.mapIndexed { i, m -> MemRow(i, m.school, m.cls, m.exam, m.score, m.entries.joinToString(","), m.photos.joinToString(","), m.student) })
         d.putSchools(s.schools.mapIndexed { i, n -> SchoolRow(i, n) })
         d.putClasses(s.classes.mapIndexed { i, c -> ClassRow(i, c.first, c.second) })
         d.putExams(s.exams.mapIndexed { i, e -> ExamRow(i, e.first, e.second, e.third) })
@@ -448,7 +481,7 @@ private fun snapToDb(db: BaromDb, s: Snap) {
 private fun dbToSnap(db: BaromDb): Snap {
     val d = db.dao()
     val entries = d.entries().groupBy { it.sheetPos }
-    var sheets = d.sheets().map { Sheet(it.name, entries[it.pos].orEmpty().map { e -> e.value }, it.maxQ) }
+    var sheets = d.sheets().map { Sheet(it.name, entries[it.pos].orEmpty().map { e -> e.value }, it.maxQ, it.photos.split(",").filter { n -> n.isNotBlank() }, it.student) }
     if (sheets.isEmpty()) sheets = listOf(Sheet(defaultSheetName(1), emptyList(), DEFAULT_MAX))
     val st = d.state()
     val keys = st?.keys?.split(",")?.mapNotNull { it.toIntOrNull() }?.takeIf { it.size == 12 } ?: keysForStep(25)
@@ -461,7 +494,7 @@ private fun dbToSnap(db: BaromDb): Snap {
         school = st?.school.orEmpty(),
         cls = st?.cls.orEmpty(),
         exam = st?.exam.orEmpty(),
-        memory = d.memory().map { Mem(it.school, it.cls, it.exam, it.score, it.entries.split(",").mapNotNull { e -> e.toIntOrNull() }) },
+        memory = d.memory().map { Mem(it.school, it.cls, it.exam, it.score, it.entries.split(",").mapNotNull { e -> e.toIntOrNull() }, it.photos.split(",").filter { n -> n.isNotBlank() }, it.student) },
         schools = d.schools().map { it.name },
         classes = d.classes().map { it.school to it.name },
         exams = d.exams().map { Triple(it.school, it.cls, it.name) },
@@ -685,6 +718,7 @@ private fun GradeSumScreen(
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
+    val focusManager = LocalFocusManager.current
     val buzzer = remember { Buzzer(context) }
     val prefs = remember { context.getSharedPreferences("barom_plus", Context.MODE_PRIVATE) }
     val db = remember { BaromDb.get(context) }
@@ -696,6 +730,33 @@ private fun GradeSumScreen(
     val keys = remember { mutableStateListOf<Int>().also { it.addAll(initial.keys) } }
 
     var cleared by remember { mutableStateOf<Pair<Int, List<Int>>?>(null) }
+    // photos of the paper: taken with the camera and kept with the sheet until it is added to memory
+    val scope = rememberCoroutineScope()
+    var clearedPhotos by remember { mutableStateOf<List<String>>(emptyList()) }
+    var clearedStudent by remember { mutableStateOf("") }
+    var showPhotos by remember { mutableStateOf(false) }
+    var pendingPhoto by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingCur by rememberSaveable { mutableStateOf(0) }
+    val takePhoto = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { taken ->
+        val name = pendingPhoto
+        pendingPhoto = null
+        if (name != null) {
+            val f = photoFile(context, name)
+            if (taken) {
+                scope.launch {
+                    val good = withContext(Dispatchers.IO) { shrinkPhoto(f) }
+                    if (good && pendingCur in sheets.indices) {
+                        sheets[pendingCur] = sheets[pendingCur].copy(photos = sheets[pendingCur].photos + name)
+                    } else {
+                        f.delete()
+                        Toast.makeText(context, "عکس ذخیره نشد", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            } else {
+                f.delete()
+            }
+        }
+    }
     var showSheets by remember { mutableStateOf(false) }
     var showHelp by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
@@ -736,6 +797,15 @@ private fun GradeSumScreen(
             .collect { snap -> withContext(Dispatchers.IO + NonCancellable) { snapToDb(db, snap) } }
     }
 
+    // pictures that no sheet and no saved paper uses any more are removed (only old ones, so a picture being taken is safe)
+    LaunchedEffect(Unit) {
+        withContext(Dispatchers.IO) {
+            val used = (initial.sheets.flatMap { it.photos } + initial.memory.flatMap { it.photos }).toSet()
+            val limit = System.currentTimeMillis() - 24L * 60L * 60L * 1000L
+            photosDir(context).listFiles()?.forEach { f -> if (f.name !in used && f.lastModified() < limit) f.delete() }
+        }
+    }
+
     val sheet = sheets[cur]
     val total = sheet.entries.sum()
     val count = sheet.entries.size
@@ -762,11 +832,38 @@ private fun GradeSumScreen(
     }
 
 
+    fun startCamera() {
+        // once the name box is on screen (a score is typed), the name must be filled in before a picture
+        if (sheet.entries.isNotEmpty() && sheet.student.isBlank()) {
+            Toast.makeText(context, "ابتدا نام دانش‌آموز را وارد کنید", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (sheet.photos.size >= MAX_PHOTOS) {
+            Toast.makeText(context, "حداکثر ${MAX_PHOTOS.toString().toFa()} عکس برای هر برگه", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val name = "p_${System.currentTimeMillis()}.jpg"
+        val f = photoFile(context, name)
+        try {
+            f.createNewFile()
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", f)
+            pendingPhoto = name
+            pendingCur = cur
+            takePhoto.launch(uri)
+        } catch (e: Exception) {
+            pendingPhoto = null
+            f.delete()
+            Toast.makeText(context, "دوربین پیدا نشد", Toast.LENGTH_SHORT).show()
+        }
+    }
+
     fun clearAll() {
         buzzer.strong()
         if (sheet.entries.isNotEmpty()) {
             cleared = cur to sheet.entries // restore bar for 6 seconds, in case "new sheet" was tapped by mistake
-            update { it.copy(entries = emptyList()) }
+            clearedPhotos = sheet.photos
+            clearedStudent = sheet.student
+            update { it.copy(entries = emptyList(), photos = emptyList(), student = "") }
         }
     }
 
@@ -997,7 +1094,9 @@ private fun GradeSumScreen(
                 )
                 TextButton(onClick = {
                     buzzer.tap()
-                    update { it.copy(entries = restore + it.entries) }
+                    update { it.copy(entries = restore + it.entries, photos = clearedPhotos + it.photos, student = it.student.ifBlank { clearedStudent }) }
+                    clearedPhotos = emptyList()
+                    clearedStudent = ""
                     cleared = null
                 }) {
                     Text(
@@ -1040,6 +1139,46 @@ private fun GradeSumScreen(
                         style = TextStyle(fontFamily = AppFont, fontSize = (LocalTextSize.current * 0.5f).sp, fontWeight = FontWeight.Bold)
                     )
                 }
+            }
+        }
+
+        // The student's name: asked for as soon as the first score is typed (kept with the paper).
+        if (sheet.entries.isNotEmpty()) {
+            val nameStyle = TextStyle(
+                fontFamily = AppFont,
+                fontSize = (LocalTextSize.current * 0.8f).sp,
+                fontWeight = FontWeight.Normal,
+                color = sumText
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(bottomBg)
+                    .padding(start = 5.dp, end = 5.dp, top = 8.dp)
+                    .clip(RoundedCornerShape(ButtonRadius))
+                    .background(sumBg)
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
+            ) {
+                BasicTextField(
+                    value = sheet.student,
+                    onValueChange = { v -> update { it.copy(student = v.take(40)) } },
+                    singleLine = true,
+                    textStyle = nameStyle,
+                    cursorBrush = SolidColor(sumText),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
+                    modifier = Modifier.fillMaxWidth(),
+                    decorationBox = { inner ->
+                        if (sheet.student.isEmpty()) {
+                            Text(
+                                text = "نام دانش‌آموز وارد شود...",
+                                color = sumText.copy(alpha = 0.5f),
+                                style = nameStyle
+                            )
+                        }
+                        inner()
+                    }
+                )
             }
         }
 
@@ -1086,6 +1225,38 @@ private fun GradeSumScreen(
                     )
                 }
             }
+            // Photos of the paper: the eye (with the count) shows the ones taken so far, the camera takes another one.
+            if (sheet.photos.isNotEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .height(48.dp)
+                        .clip(ButtonShape)
+                        .background(ButtonFill)
+                        .clickableNoRipple { showPhotos = true }
+                        .padding(horizontal = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    EyeIcon(color = Ink, modifier = Modifier.size(22.dp))
+                    Text(
+                        text = sheet.photos.size.toString().toFa(),
+                        color = Ink,
+                        maxLines = 1,
+                        softWrap = false,
+                        style = TextStyle(fontFamily = AppFont, fontSize = (LocalTextSize.current * 0.8f).sp, fontWeight = FontWeight.Bold)
+                    )
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(ButtonShape)
+                    .background(ButtonFill)
+                    .clickableNoRipple { startCamera() },
+                contentAlignment = Alignment.Center
+            ) {
+                CameraIcon(color = Ink, modifier = Modifier.size(26.dp))
+            }
         }
 
         // Memory: add this total, then the same button shows the memory. Average opens it too.
@@ -1109,10 +1280,10 @@ private fun GradeSumScreen(
                     Toast.makeText(context, "اول نمره وارد کن", Toast.LENGTH_SHORT).show()
                 } else {
                     buzzer.tap()
-                    memory.add(Mem(school, cls, exam, total, sheet.entries))
+                    memory.add(Mem(school, cls, exam, total, sheet.entries, sheet.photos, sheet.student.trim()))
                     // the total is zero again and all entered scores are cleared
                     cleared = null
-                    update { it.copy(entries = emptyList()) }
+                    update { it.copy(entries = emptyList(), photos = emptyList(), student = "") }
                     memMark = cur to emptyList()
                 }
             }
@@ -1251,7 +1422,7 @@ private fun GradeSumScreen(
                     // a different school / class / exam: the entered scores are cleared, the total is zero
                     memMark = null
                     cleared = null
-                    update { it.copy(entries = emptyList()) }
+                    update { it.copy(entries = emptyList(), photos = emptyList(), student = "") }
                 }
                 when (f) { 0 -> school = v; 1 -> cls = v; else -> exam = v }
                 editField = null
@@ -1278,6 +1449,18 @@ private fun GradeSumScreen(
                 renamingSaved = null
                 editField = f
             }
+        )
+    }
+
+    if (showPhotos && sheet.photos.isNotEmpty()) {
+        PhotosDialog(
+            names = sheet.photos,
+            onDelete = { n ->
+                if (sheet.photos.size <= 1) showPhotos = false
+                update { it.copy(photos = it.photos - n) }
+                photoFile(context, n).delete()
+            },
+            onDismiss = { showPhotos = false }
         )
     }
 
@@ -1749,6 +1932,154 @@ private fun ScoreChipsLine(
     }
 }
 
+// ---------- photos ----------
+private const val MAX_PHOTOS = 10
+
+private fun photosDir(context: Context): java.io.File = java.io.File(context.filesDir, "photos").also { it.mkdirs() }
+
+private fun photoFile(context: Context, name: String): java.io.File = java.io.File(photosDir(context), name)
+
+// Shrinks a camera picture to at most about 2000 px on its longer side and turns it upright. Returns false if it failed.
+private fun shrinkPhoto(file: java.io.File): Boolean = try {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(file.path, bounds)
+    var ok = bounds.outWidth > 0 && bounds.outHeight > 0
+    if (ok) {
+        var sample = 1
+        while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= 2000) sample *= 2
+        var bmp = BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply { inSampleSize = sample })
+        if (bmp == null) {
+            ok = false
+        } else {
+            val orientation = ExifInterface(file.path).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+            val deg = when (orientation) {
+                ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+                ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+                ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+                else -> 0f
+            }
+            if (deg != 0f) {
+                val m = Matrix().apply { postRotate(deg) }
+                bmp = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, m, true)
+            }
+            file.outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 85, it) }
+        }
+    }
+    ok
+} catch (e: Throwable) {
+    false
+}
+
+// Reads a picture at a size that fits the screen (the longer side is about "target" px).
+private fun decodePhoto(file: java.io.File, target: Int): Bitmap? = try {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(file.path, bounds)
+    var sample = 1
+    while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= target) sample *= 2
+    BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply { inSampleSize = sample })
+} catch (e: Throwable) {
+    null
+}
+
+@Composable
+private fun CameraIcon(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val stroke = Stroke(width = w * 0.08f, join = StrokeJoin.Round)
+        drawRoundRect(
+            color = color,
+            topLeft = Offset(w * 0.04f, h * 0.26f),
+            size = Size(w * 0.92f, h * 0.62f),
+            cornerRadius = CornerRadius(w * 0.1f, w * 0.1f),
+            style = stroke
+        )
+        val bump = Path().apply {
+            moveTo(w * 0.3f, h * 0.26f)
+            lineTo(w * 0.38f, h * 0.12f)
+            lineTo(w * 0.62f, h * 0.12f)
+            lineTo(w * 0.7f, h * 0.26f)
+        }
+        drawPath(bump, color, style = stroke)
+        drawCircle(color = color, radius = w * 0.2f, center = Offset(w * 0.5f, h * 0.57f), style = stroke)
+    }
+}
+
+@Composable
+private fun EyeIcon(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val lid = Path().apply {
+            moveTo(w * 0.04f, h * 0.5f)
+            quadraticBezierTo(w * 0.5f, h * -0.12f, w * 0.96f, h * 0.5f)
+            quadraticBezierTo(w * 0.5f, h * 1.12f, w * 0.04f, h * 0.5f)
+            close()
+        }
+        drawPath(lid, color, style = Stroke(width = w * 0.09f, join = StrokeJoin.Round))
+        drawCircle(color = color, radius = w * 0.17f, center = Offset(w * 0.5f, h * 0.5f))
+    }
+}
+
+@Composable
+private fun PhotoImage(file: java.io.File) {
+    val loaded by produceState<Pair<Boolean, Bitmap?>>(false to null, file.path) {
+        value = true to withContext(Dispatchers.IO) { decodePhoto(file, 1400) }
+    }
+    val bmp = loaded.second
+    if (bmp != null) {
+        Image(
+            bitmap = bmp.asImageBitmap(),
+            contentDescription = null,
+            contentScale = ContentScale.FillWidth,
+            modifier = Modifier.fillMaxWidth()
+        )
+    } else {
+        Box(modifier = Modifier.fillMaxWidth().height(100.dp), contentAlignment = Alignment.Center) {
+            Text(if (loaded.first) "عکس پیدا نشد" else "…")
+        }
+    }
+}
+
+// The pictures of one paper, one under the other (scroll to see all). With onDelete each one gets a delete button.
+@Composable
+private fun PhotosDialog(names: List<String>, onDelete: ((String) -> Unit)?, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    AppDialog(
+        modifier = Modifier.fillMaxWidth(0.94f),
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+        onDismissRequest = onDismiss,
+        title = null,
+        text = {
+            val body = TextStyle(fontFamily = AppFont, fontSize = LocalTextSize.current.sp, fontWeight = FontWeight.Bold)
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    names.forEach { n ->
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            PhotoImage(photoFile(context, n))
+                            if (onDelete != null) {
+                                TextButton(onClick = { onDelete(n) }) { Text("حذف این عکس", style = body) }
+                            }
+                        }
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                    horizontalArrangement = Arrangement.Start
+                ) {
+                    TextButton(onClick = onDismiss) { Text("بستن", style = body) }
+                }
+            }
+        },
+        confirmButton = {}
+    )
+}
+
 @Composable
 private fun ScoreRow(
     row: List<Int>,
@@ -2161,6 +2492,8 @@ private fun MemoryDialog(
     var editIdx by remember { mutableStateOf<Int?>(null) }
     // the paper whose typed scores are open under it
     var openIdx by remember { mutableStateOf<Int?>(null) }
+    // the pictures of a paper (opened with its eye)
+    var viewPhotos by remember { mutableStateOf<List<String>?>(null) }
     // a typed score that was long-pressed: (paper index, score index). It turns red, then is deleted.
     var redEntry by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     LaunchedEffect(redEntry) {
@@ -2271,16 +2604,31 @@ private fun MemoryDialog(
                                     Column(modifier = Modifier.fillMaxWidth()) {
                                         Row(verticalAlignment = Alignment.CenterVertically) {
                                             // tap a score: its typed scores open (or close) under it
-                                            Text(
-                                                text = "${(k + 1).toString().toFa()}) ${fmtTotal(iv.value.score)}" +
-                                                    // how many scores were added up (nothing for papers saved before this was stored)
-                                                    if (iv.value.entries.isEmpty()) "" else " (${iv.value.entries.size.toString().toFa()} مورد)",
-                                                style = body,
+                                            Row(
                                                 modifier = Modifier
                                                     .weight(1f)
-                                                    .clickableNoRipple { openIdx = if (openIdx == iv.index) null else iv.index }
-                                                    .padding(vertical = 6.dp)
-                                            )
+                                                    .clickableNoRipple { openIdx = if (openIdx == iv.index) null else iv.index },
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = "${(k + 1).toString().toFa()}) ${fmtTotal(iv.value.score)}" +
+                                                        // how many scores were added up (nothing for papers saved before this was stored)
+                                                        if (iv.value.entries.isEmpty()) "" else " (${iv.value.entries.size.toString().toFa()} مورد)",
+                                                    style = body,
+                                                    modifier = Modifier.padding(vertical = 6.dp)
+                                                )
+                                                // the pictures of this paper: tap the eye to open them
+                                                if (iv.value.photos.isNotEmpty()) {
+                                                    val eyeSize = with(LocalDensity.current) { (LocalTextSize.current * 1.1f).sp.toDp() }
+                                                    EyeIcon(
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        modifier = Modifier
+                                                            .clickableNoRipple { viewPhotos = iv.value.photos }
+                                                            .padding(horizontal = 8.dp, vertical = 6.dp)
+                                                            .size(eyeSize)
+                                                    )
+                                                }
+                                            }
                                             TextButton(onClick = { editIdx = iv.index }) { Text("ویرایش", style = body) }
                                             TextButton(onClick = {
                                                 openIdx = null
@@ -2297,6 +2645,14 @@ private fun MemoryDialog(
                                             }
                                         }
                                         if (openIdx == iv.index) {
+                                            // the student's name sits between the score and its typed scores
+                                            if (iv.value.student.isNotBlank()) {
+                                                Text(
+                                                    text = iv.value.student,
+                                                    style = body,
+                                                    modifier = Modifier.padding(bottom = 6.dp)
+                                                )
+                                            }
                                             if (iv.value.entries.isEmpty()) {
                                                 Text(
                                                     text = "نمره‌های این برگه ذخیره نشده.",
@@ -2386,6 +2742,10 @@ private fun MemoryDialog(
                 }
             )
         }
+    }
+
+    viewPhotos?.let { names ->
+        PhotosDialog(names = names, onDelete = null, onDismiss = { viewPhotos = null })
     }
 }
 

@@ -16,7 +16,15 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 // Scores are hundredths (Int). "pos" keeps the order of every list.
 @Entity(tableName = "sheets")
-data class SheetRow(@PrimaryKey val pos: Int, val name: String, val maxQ: Int)
+data class SheetRow(
+    @PrimaryKey val pos: Int,
+    val name: String,
+    val maxQ: Int,
+    // file names of the pictures taken of this sheet's paper, comma separated
+    @ColumnInfo(defaultValue = "''") val photos: String = "",
+    // the student's name for this paper
+    @ColumnInfo(defaultValue = "''") val student: String = ""
+)
 
 @Entity(tableName = "entries", primaryKeys = ["sheetPos", "pos"])
 data class EntryRow(val sheetPos: Int, val pos: Int, val value: Int)
@@ -29,7 +37,10 @@ data class MemRow(
     val cls: String,
     val exam: String,
     val score: Int,
-    @ColumnInfo(defaultValue = "''") val entries: String = ""
+    @ColumnInfo(defaultValue = "''") val entries: String = "",
+    // file names of the pictures taken of this paper, comma separated
+    @ColumnInfo(defaultValue = "''") val photos: String = "",
+    @ColumnInfo(defaultValue = "''") val student: String = ""
 )
 
 @Entity(tableName = "saved_schools")
@@ -81,7 +92,7 @@ interface BaromDao {
 @Database(
     entities = [SheetRow::class, EntryRow::class, MemRow::class, SchoolRow::class, ClassRow::class,
         ExamRow::class, ExamDateRow::class, StateRow::class],
-    version = 2,
+    version = 4,
     exportSchema = false
 )
 abstract class BaromDb : RoomDatabase() {
@@ -97,9 +108,25 @@ abstract class BaromDb : RoomDatabase() {
             }
         }
 
+        // 2 -> 3: sheets and saved papers also keep the pictures taken of the paper.
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE sheets ADD COLUMN photos TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE memory ADD COLUMN photos TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
+        // 3 -> 4: sheets and saved papers also keep the student's name.
+        private val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE sheets ADD COLUMN student TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE memory ADD COLUMN student TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         fun get(context: Context): BaromDb = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(context.applicationContext, BaromDb::class.java, "baromplus.db")
-                .addMigrations(MIGRATION_1_2)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                 .build().also { instance = it }
         }
     }
