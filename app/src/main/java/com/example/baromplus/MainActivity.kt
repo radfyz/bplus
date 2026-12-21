@@ -68,7 +68,6 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -1205,6 +1204,20 @@ private fun GradeSumScreen(
                     )
                 }
             }
+            // camera message: bottom-left corner of the score box, just above the camera icon below it
+            if (cameraHint && sheet.entries.isEmpty()) {
+                LaunchedEffect(Unit) {
+                    delay(6000)
+                    cameraHint = false
+                }
+                Text(
+                    text = "ابتدا نمره‌ها را وارد کنید...",
+                    color = Ink.copy(alpha = 0.85f),
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Left,
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(horizontal = 12.dp, vertical = 6.dp),
+                    style = TextStyle(fontFamily = AppFont, fontSize = (LocalTextSize.current * 0.65f).sp, fontWeight = FontWeight.Bold)
+                )
+            }
         }
 
         // Restore bar: fades after a few seconds (or when you tap a new score)
@@ -1380,33 +1393,15 @@ private fun GradeSumScreen(
                     )
                 }
             }
-            Column(horizontalAlignment = Alignment.End) {
-                // shown for a few seconds, left aligned above the camera; takes no width so the total keeps its room
-                if (cameraHint && sheet.entries.isEmpty()) {
-                    LaunchedEffect(Unit) {
-                        delay(3000)
-                        cameraHint = false
-                    }
-                    Box(modifier = Modifier.width(0.dp).wrapContentWidth(Alignment.End, unbounded = true)) {
-                        Text(
-                            text = "ابتدا نمره‌ها را وارد کنید...",
-                            color = sumText.copy(alpha = 0.75f),
-                            softWrap = false,
-                            maxLines = 1,
-                            style = TextStyle(fontFamily = AppFont, fontSize = (LocalTextSize.current * 0.65f).sp, fontWeight = FontWeight.Bold)
-                        )
-                    }
-                }
-                Box(
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(ButtonShape)
-                        .background(ButtonFill)
-                        .clickableNoRipple { startCamera() },
-                    contentAlignment = Alignment.Center
-                ) {
-                    CameraIcon(color = Ink, modifier = Modifier.size(26.dp))
-                }
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(ButtonShape)
+                    .background(ButtonFill)
+                    .clickableNoRipple { startCamera() },
+                contentAlignment = Alignment.Center
+            ) {
+                CameraIcon(color = Ink, modifier = Modifier.size(26.dp))
             }
         }
 
@@ -2805,16 +2800,19 @@ private fun JalaliDateDialog(initial: String, onDismiss: () -> Unit, onConfirm: 
                     m = today.second
                     d = today.third
                 }) { Text("امروز", style = body) }
+                // own button row (first = right side), same gap as the other windows
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(39.dp)
+                ) {
+                    DialogTextButton(onClick = onDismiss) { Text("لغو", style = body) }
+                    DialogTextButton(onClick = {
+                        onConfirm(String.format(Locale.US, "%04d/%02d/%02d", y, m, day))
+                    }) { Text("تأیید", style = body) }
+                }
             }
         },
-        confirmButton = {
-            DialogTextButton(onClick = {
-                onConfirm(String.format(Locale.US, "%04d/%02d/%02d", y, m, day))
-            }) { Text("تأیید", style = body) }
-        },
-        dismissButton = {
-            DialogTextButton(onClick = onDismiss) { Text("لغو", style = body) }
-        }
+        confirmButton = {}
     )
 }
 
