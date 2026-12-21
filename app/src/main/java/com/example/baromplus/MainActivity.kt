@@ -818,6 +818,14 @@ private fun GradeSumScreen(
     var showPhotos by remember { mutableStateOf(false) }
     // message above the camera icon while the total is still zero
     var cameraHint by remember { mutableStateOf(false) }
+    // camera tapped with no student name: the name box's hint turns yellow (0 = normal; each tap restarts the timer)
+    var nameWarn by remember { mutableIntStateOf(0) }
+    LaunchedEffect(nameWarn) {
+        if (nameWarn > 0) {
+            delay(6000)
+            nameWarn = 0
+        }
+    }
     var pendingPhoto by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingCur by rememberSaveable { mutableStateOf(0) }
     val takePhoto = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { taken ->
@@ -860,6 +868,8 @@ private fun GradeSumScreen(
     var showMemory by remember { mutableStateOf(false) }
     // last thing deleted from the memory, kept for a few seconds so it can be restored
     var memUndo by remember { mutableStateOf<MemUndo?>(null) }
+    // "memory is empty" bar: 0 = hidden; every new request restarts its timer
+    var emptyHint by remember { mutableIntStateOf(0) }
     // true when opened from "show memory": only the score list, no average and no chart
     var memListOnly by remember { mutableStateOf(false) }
     // names added from the edit dialogs, so they can be picked again later
@@ -915,6 +925,24 @@ private fun GradeSumScreen(
         }
     }
 
+    // no saved paper for the school selected now
+    val noPapers = memory.none { it.school == school }
+    // memory asked for while empty, or just emptied by a delete: close the window and show the bar
+    LaunchedEffect(noPapers, showMemory, memUndo) {
+        if (!noPapers) emptyHint = 0
+        else if (showMemory || memUndo != null) {
+            // closing the window runs this again; the bar is then already up
+            if (showMemory || emptyHint == 0) emptyHint++
+            showMemory = false
+        }
+    }
+    LaunchedEffect(emptyHint) {
+        if (emptyHint > 0) {
+            delay(6000)
+            emptyHint = 0
+        }
+    }
+
     fun update(f: (Sheet) -> Sheet) {
         sheets[cur] = f(sheets[cur])
     }
@@ -928,7 +956,9 @@ private fun GradeSumScreen(
         }
         // once the name box is on screen (a score is typed), the name must be filled in before a picture
         if (sheet.entries.isNotEmpty() && sheet.student.isBlank()) {
-            appToast(context, "ابتدا نام دانش‌آموز را وارد کنید")
+            // only spaces typed: clear them so the hint is visible
+            update { it.copy(student = "") }
+            nameWarn++
             return
         }
         if (sheet.photos.size >= MAX_PHOTOS) {
@@ -1206,6 +1236,24 @@ private fun GradeSumScreen(
             }
         }
 
+        // "Memory is empty": listed first, so it sits above any other bar and drops down when that one goes
+        if (emptyHint > 0 && noPapers) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .background(Color(0xFF262626))
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "حافظه خالیه. جمع هر برگه رو با «افزودن به حافظه» ذخیره کن.",
+                    color = Color.White,
+                    style = TextStyle(fontFamily = AppFont, fontSize = (LocalTextSize.current * 0.6f).sp, fontWeight = FontWeight.Bold)
+                )
+            }
+        }
+
         // Hint bar (same place and text size as the restore bar): camera or "add to memory" pressed before any score
         if (cameraHint && sheet.entries.isEmpty()) {
             LaunchedEffect(Unit) {
@@ -1273,7 +1321,7 @@ private fun GradeSumScreen(
                 Text(
                     text = u.label,
                     color = Color.White,
-                    style = TextStyle(fontFamily = AppFont, fontSize = (LocalTextSize.current * 0.5f).sp, fontWeight = FontWeight.Bold)
+                    style = TextStyle(fontFamily = AppFont, fontSize = (LocalTextSize.current * 0.6f).sp, fontWeight = FontWeight.Bold)
                 )
                 TextButton(onClick = {
                     buzzer.tap()
@@ -1315,7 +1363,10 @@ private fun GradeSumScreen(
             ) {
                 BasicTextField(
                     value = sheet.student,
-                    onValueChange = { v -> update { it.copy(student = v.take(40)) } },
+                    onValueChange = { v ->
+                        nameWarn = 0
+                        update { it.copy(student = v.take(40)) }
+                    },
                     singleLine = true,
                     textStyle = nameStyle,
                     cursorBrush = SolidColor(sumText),
@@ -1326,8 +1377,9 @@ private fun GradeSumScreen(
                         if (sheet.student.isEmpty()) {
                             Text(
                                 text = "نام دانش‌آموز وارد شود...",
-                                color = sumText.copy(alpha = 0.5f),
-                                style = nameStyle
+                                color = if (nameWarn > 0) Color(0xFFFFD60A) else sumText.copy(alpha = 0.5f),
+                                // nameStyle carries its own color, so the hint color has to replace it
+                                style = nameStyle.copy(color = if (nameWarn > 0) Color(0xFFFFD60A) else sumText.copy(alpha = 0.5f))
                             )
                         }
                         inner()
@@ -1630,7 +1682,7 @@ private fun GradeSumScreen(
         )
     }
 
-    if (showMemory) {
+    if (showMemory && !noPapers) {
         MemoryDialog(
             memory = memory,
             school = school,
@@ -3040,11 +3092,7 @@ private fun MemoryDialog(
                             )
                         }
                         if (sel == null) {
-                            Text(
-                                if (allGroups.isEmpty()) "حافظه خالیه. جمع هر برگه رو با «افزودن به حافظه» ذخیره کن."
-                                else "آزمونی با این نام پیدا نشد.",
-                                style = body
-                            )
+                            Text("آزمونی با این نام پیدا نشد.", style = body)
                         } else {
                             // only this part scrolls: the exams (and, in the list page, the saved papers)
                             Column(
