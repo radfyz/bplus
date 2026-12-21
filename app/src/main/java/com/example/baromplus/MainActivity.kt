@@ -1212,6 +1212,8 @@ private fun GradeSumScreen(
                         if (k !in exams) exams.add(k)
                         if (!u.date.isNullOrEmpty()) examDates[k] = u.date
                     }
+                    // the sheet is empty and the memory has papers again: the button shows the memory
+                    if (sheet.entries.isEmpty()) memMark = cur to emptyList()
                     memUndo = null
                 }) {
                     Text(
@@ -2880,6 +2882,8 @@ private fun MemoryDialog(
                                                             .clickableNoRipple { editGroup = g; delGroup = null }
                                                             .padding(horizontal = 8.dp, vertical = 2.dp)
                                                     )
+                                                    // Vazir draws "حذف" about 0.165 em higher than "ویرایش": moved down to the same line
+                                                    val ts = LocalTextSize.current
                                                     Text(
                                                         text = if (delGroup == g) "مطمئنی؟" else "حذف",
                                                         color = accent,
@@ -2887,6 +2891,7 @@ private fun MemoryDialog(
                                                         maxLines = 1,
                                                         softWrap = false,
                                                         modifier = Modifier
+                                                            .offset { IntOffset(0, if (delGroup == g) 0 else (ts.sp.toPx() * 0.165f).roundToInt()) }
                                                             .clickableNoRipple {
                                                                 if (delGroup == g) {
                                                                     onDeleteGroup(g)
