@@ -1288,7 +1288,10 @@ private fun GradeSumScreen(
             curKey = cls to exam,
             listOnly = memListOnly,
             dateOf = { c, e -> examDates[Triple(school, c, e)].orEmpty() },
-            onEdit = { idx, v -> if (idx in memory.indices) memory[idx] = memory[idx].copy(score = v) },
+            onEdit = { idx, v ->
+                // a changed total no longer matches the typed scores, so they are removed
+                if (idx in memory.indices && memory[idx].score != v) memory[idx] = memory[idx].copy(score = v, entries = emptyList())
+            },
             onDelete = { idx ->
                 val m = memory.getOrNull(idx)
                 if (m != null) {
