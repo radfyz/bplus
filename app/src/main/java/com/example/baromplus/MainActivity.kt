@@ -313,7 +313,32 @@ private fun parseSpokenScores(raw: String, maxPoints: Int): List<Int> {
         }.joinToString("")
     t = t.replace(Regex("(?<=\\d)[/٫,،](?=\\d)"), ".")
     t = t.replace(Regex("[^0-9.\\p{L}]+"), " ")
-    val toks = t.split(' ').map { it.trim('.') }.filter { it.isNotEmpty() }.flatMap { splitJoinedAnd(it) }
+    val raw0 = t.split(' ').map { it.trim('.') }.filter { it.isNotEmpty() }.flatMap { splitJoinedAnd(it) }
+    // tens + unit (words or digits, with or without "و") that is too big for a score is one number:
+    // "بیست پنج" / "بیس و پنج" / "20 5" / "بیست 5" -> "25" (read as 0.25 below)
+    fun unitOf(x: String): Int? =
+        SPOKEN_UNITS[x]?.takeIf { it in 1..9 } ?: x.takeIf { it.length == 1 && it[0].isDigit() }?.toInt()?.takeIf { it in 1..9 }
+    fun tensOf(x: String): Int? =
+        (SPOKEN_TENS[x] ?: x.takeIf { it.length == 2 && it.all { c -> c.isDigit() } }?.toInt()?.takeIf { it % 10 == 0 })?.takeIf { it in 20..90 }
+    val toks = ArrayList<String>()
+    run {
+        var k = 0
+        while (k < raw0.size) {
+            val tv = tensOf(raw0[k])
+            if (tv != null) {
+                val ui = if (raw0.getOrNull(k + 1) == "و") k + 2 else k + 1
+                val u = raw0.getOrNull(ui)?.let { unitOf(it) }
+                val after = raw0.getOrNull(ui + 1)
+                if (u != null && tv + u > maxPoints && tv + u < 100 && after != "صدم" && after != "دهم") {
+                    toks.add((tv + u).toString())
+                    k = ui + 1
+                    continue
+                }
+            }
+            toks.add(raw0[k])
+            k++
+        }
+    }
 
     val out = ArrayList<Int>()
     var i = 0
