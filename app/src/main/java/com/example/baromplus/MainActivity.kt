@@ -95,7 +95,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
@@ -849,14 +848,16 @@ private fun GradeSumScreen(
     }
     // camera tapped with no student name: the name box's hint turns white (0 = normal; each tap restarts the timer)
     var nameWarn by remember { mutableIntStateOf(0) }
-    // the white hint blinks once on every such tap (fades out and back in)
-    val nameBlink = remember { androidx.compose.animation.core.Animatable(1f) }
+    // the white hint is typed out letter by letter (typewriter, starting from the right) on every such tap
+    val nameHint = "نام دانش‌آموز رو بنویس..."
+    var nameHintShown by remember { mutableIntStateOf(nameHint.length) }
     LaunchedEffect(nameWarn) {
         if (nameWarn > 0) {
-            nameBlink.snapTo(1f)
-            nameBlink.animateTo(0.1f, androidx.compose.animation.core.tween(160))
-            nameBlink.animateTo(1f, androidx.compose.animation.core.tween(160))
-        }
+            for (n in 0..nameHint.length) {
+                nameHintShown = n
+                delay(50)
+            }
+        } else nameHintShown = nameHint.length
     }
     LaunchedEffect(nameWarn) {
         if (nameWarn > 0) {
@@ -1431,12 +1432,18 @@ private fun GradeSumScreen(
                     modifier = Modifier.fillMaxWidth(),
                     decorationBox = { inner ->
                         if (sheet.student.isEmpty()) {
-                            Text(
-                                text = "نام دانش‌آموز رو بنویس...",
-                                modifier = Modifier.alpha(nameBlink.value),
-                                color = if (nameWarn > 0) Color.White else sumText.copy(alpha = 0.5f),
+                            // the letters not typed yet are transparent, so the line keeps its full size
+                            val hintColor = if (nameWarn > 0) Color.White else sumText.copy(alpha = 0.5f)
+                            androidx.compose.material3.Text(
+                                text = buildAnnotatedString {
+                                    append(nameHint)
+                                    if (nameWarn > 0 && nameHintShown < nameHint.length) {
+                                        addStyle(SpanStyle(color = Color.Transparent), nameHintShown, nameHint.length)
+                                    }
+                                },
+                                color = hintColor,
                                 // nameStyle carries its own color, so the hint color has to replace it
-                                style = nameStyle.copy(color = if (nameWarn > 0) Color.White else sumText.copy(alpha = 0.5f))
+                                style = nameStyle.copy(color = hintColor, fontFamily = AppFont, fontWeight = FontWeight.Normal)
                             )
                         }
                         inner()
