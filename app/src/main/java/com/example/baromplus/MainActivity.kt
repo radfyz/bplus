@@ -313,13 +313,27 @@ private fun parseSpokenScores(raw: String, maxPoints: Int): List<Int> {
         }.joinToString("")
     t = t.replace(Regex("(?<=\\d)[/٫,،](?=\\d)"), ".")
     t = t.replace(Regex("[^0-9.\\p{L}]+"), " ")
-    val toks = t.split(' ').map { it.trim('.') }.filter { it.isNotEmpty() }
+    val toks = t.split(' ').map { it.trim('.') }.filter { it.isNotEmpty() }.flatMap { splitJoinedAnd(it) }
 
     val out = ArrayList<Int>()
     var i = 0
+    // A fraction ("و نیم", "بیست و پنج صدم") joins the number before it only when a "و" comes right before it.
+    fun put(c: Int, start: Int) {
+        if (start > 0 && toks[start - 1] == "و" && out.isNotEmpty()) out[out.lastIndex] = out.last() + c else out.add(c)
+    }
+    // "صدم" = hundredths (25 صدم = 0.25), "دهم" = tenths (5 دهم = 0.5). Returns the score in hundredths, or null.
+    fun fracUnit(idx: Int, v: Int): Int? = when (toks.getOrNull(idx)) {
+        "صدم" -> v
+        "دهم" -> v * 10
+        else -> null
+    }
     while (i < toks.size) {
         val w = toks[i]
         when {
+            PLAIN_NUMBER.matches(w) && w.all { it.isDigit() } && w.length <= 3 && fracUnit(i + 1, w.toInt()) != null -> {
+                put(fracUnit(i + 1, w.toInt())!!, i)
+                i += 2
+            }
             PLAIN_NUMBER.matches(w) -> {
                 if (w.all { it.isDigit() } && (w.length > 9 || w.toLong() > maxPoints)) {
                     out.addAll(splitGlued(w, maxPoints)) // "234" heard for "2 3 4"
@@ -364,24 +378,56 @@ private fun parseSpokenScores(raw: String, maxPoints: Int): List<Int> {
             }
             w in SPOKEN_TENS -> {
                 var v = SPOKEN_TENS.getValue(w)
+                val start = i
                 i++
                 if (v in 20..90 && i + 1 < toks.size && toks[i] == "و") {
                     val u = SPOKEN_UNITS[toks[i + 1]]
-                    if (u != null && u in 1..9 && v + u <= maxPoints) {
+                    // "بیست و پنج" is one number if it still fits under the cap, or if it is followed by صدم / دهم
+                    if (u != null && u in 1..9 && (v + u <= maxPoints || fracUnit(i + 2, 1) != null)) {
                         v += u
                         i += 2
                     }
                 }
-                out.add(v * 100)
+                val f = fracUnit(i, v)
+                if (f != null) {
+                    put(f, start)
+                    i++
+                } else {
+                    out.add(v * 100)
+                }
             }
             w in SPOKEN_UNITS -> {
-                out.add(SPOKEN_UNITS.getValue(w) * 100)
+                val v = SPOKEN_UNITS.getValue(w)
+                val start = i
                 i++
+                val f = fracUnit(i, v)
+                if (f != null) {
+                    put(f, start)
+                    i++
+                } else {
+                    out.add(v * 100)
+                }
             }
             else -> i++ // "و" and any other word just separates
         }
     }
     return out.filter { it > 0 }
+}
+
+// "هفتادوپنج" -> ["هفتاد", "و", "پنج"]: speech engines sometimes write the "و" glued to the words around it.
+private fun splitJoinedAnd(w: String): List<String> {
+    if (w.length < 3 || w in SPOKEN_UNITS || w in SPOKEN_TENS) return listOf(w)
+    // "بیست‌وپنج": the half-space turned into a space, so the "و" arrives glued to the front of "پنج"
+    if (w[0] == 'و' && (w.substring(1) in SPOKEN_UNITS || w.substring(1) in SPOKEN_TENS)) return listOf("و", w.substring(1))
+    for (k in 1 until w.length - 1) {
+        if (w[k] != 'و') continue
+        val left = w.substring(0, k)
+        val right = w.substring(k + 1)
+        if ((left in SPOKEN_UNITS || left in SPOKEN_TENS) &&
+            (right in SPOKEN_UNITS || right in SPOKEN_TENS || right == "نیم" || right == "ربع")
+        ) return listOf(left, "و", right)
+    }
+    return listOf(w)
 }
 
 // Speech engines often glue spoken numbers together ("2 3 4" -> 234, "17 15" -> 1715).
