@@ -886,7 +886,7 @@ private fun GradeSumScreen(
         memMark = null
         editing = cur to m
         showMemory = false
-        Toast.makeText(context, "نمره‌ها در صفحه اصلی‌اند؛ بعد از ویرایش «ذخیره ویرایش» را بزن", Toast.LENGTH_LONG).show()
+        Toast.makeText(context, "نمره‌ها در صفحه اصلی‌اند؛ بعد از ویرایش «ذخیره\u0654 ویرایش» را بزن", Toast.LENGTH_LONG).show()
     }
 
     fun clearAll() {
@@ -1302,7 +1302,7 @@ private fun GradeSumScreen(
             // after adding, the sheet is empty and the same button shows the memory
             val added = memory.isNotEmpty() && memMark != null && memMark == (cur to sheet.entries)
             PillButton(
-                text = if (added) "نمایش حافظه" else if (editing?.first == cur && sheet.entries.isNotEmpty()) "ذخیره ویرایش" else "افزودن به حافظه",
+                text = if (editing?.first == cur && sheet.entries.isNotEmpty()) "ذخیره\u0654 ویرایش" else if (added) "نمایش حافظه" else "افزودن به حافظه",
                 modifier = Modifier.weight(1.8f),
                 background = ButtonFill,
                 outline = AccentPink
@@ -2913,7 +2913,7 @@ private fun ScoreDialog(initial: Int, onDismiss: () -> Unit, onConfirm: (Int) ->
                 // opens the typed scores of this paper on the main screen, to edit them there
                 if (onEditInMain != null) {
                     Text(
-                        text = "ویرایش در صفحه اصلی",
+                        text = "ویرایش در صفحه\u0654 اصلی",
                         color = MaterialTheme.colorScheme.primary,
                         style = body,
                         modifier = Modifier
