@@ -222,8 +222,10 @@ private fun Text(
     onTextLayout: (TextLayoutResult) -> Unit = {},
     style: TextStyle = LocalTextStyle.current
 ) {
+    // the usage tips keep their own font: no Regular/Bold spans on top of it
+    val ownFont = style.fontFamily == HelpFont
     androidx.compose.material3.Text(
-        text = withBoldNumbers(text),
+        text = if (ownFont) AnnotatedString(text) else withBoldNumbers(text),
         modifier = modifier,
         color = color,
         textAlign = textAlign,
@@ -233,7 +235,7 @@ private fun Text(
         onTextLayout = onTextLayout,
         style = style.copy(
             fontFamily = if (style.fontFamily == null || style.fontFamily == FontFamily.Default) AppFont else style.fontFamily,
-            fontWeight = FontWeight.Normal
+            fontWeight = if (ownFont) FontWeight.Light else FontWeight.Normal
         )
     )
 }
