@@ -165,20 +165,21 @@ private val ButtonRadius = 20.dp
 // Buttons are fully rounded (a pill), like the message box of the Claude chat.
 private val ButtonShape = RoundedCornerShape(percent = 50)
 
-// Persian letters: the Regular file the user supplied (res/font/vazir_text.ttf).
-// To switch back to the older file, change R.font.vazir_text to R.font.vazir_regular.
-private val LetterFont = FontFamily(Font(R.font.vazir_text, FontWeight.Normal))
-private val NumberFont = FontFamily(Font(R.font.vazir_bold, FontWeight.Bold))
-
-// Usage tips (main page and the menu's help dialog): Vazirmatn Light.
-private val HelpFont = FontFamily(Font(R.font.vazirmatn_light, FontWeight.Light))
-
-private val AppFont = FontFamily(
-    Font(R.font.vazir_text, FontWeight.Normal),
-    Font(R.font.vazir_bold, FontWeight.Bold)
+// All text uses Vazirmatn Text (res/font/vazirmatn_text.ttf); numbers use Vazirmatn Numeric
+// (res/font/vazirmatn_numeric.ttf). Both are single-weight files, so every weight maps to the same file
+// (no synthetic bold).
+private val LetterFont = FontFamily(
+    Font(R.font.vazirmatn_text, FontWeight.Normal),
+    Font(R.font.vazirmatn_text, FontWeight.Bold)
+)
+private val NumberFont = FontFamily(
+    Font(R.font.vazirmatn_numeric, FontWeight.Normal),
+    Font(R.font.vazirmatn_numeric, FontWeight.Bold)
 )
 
-// Every Material text style (buttons, dialogs, text fields, placeholders) uses Vazir Regular.
+private val AppFont = LetterFont
+
+// Every Material text style (buttons, dialogs, text fields, placeholders) uses Vazirmatn Text.
 private fun appTypography(): androidx.compose.material3.Typography {
     val d = androidx.compose.material3.Typography()
     fun TextStyle.f() = copy(fontFamily = AppFont, fontWeight = FontWeight.Normal)
@@ -191,26 +192,35 @@ private fun appTypography(): androidx.compose.material3.Typography {
     )
 }
 
-// Letters use Vazir Regular, numbers (digits, decimal point, "+" and the thin space) use Vazir Bold.
-private fun isNumberChar(c: Char) =
-    c in '0'..'9' || c in '۰'..'۹' || c in '٠'..'٩' || c == '٫' || c == '+' || c == '\u2009'
+// Letters use Vazirmatn Text, numbers (digits, decimal point, "+" and the thin space) use Vazirmatn Numeric.
+private fun isDigit(c: Char) = c in '0'..'9' || c in '۰'..'۹' || c in '٠'..'٩'
 
-private fun withBoldNumbers(s: String): AnnotatedString = buildAnnotatedString {
+private fun isNumberChar(c: Char) = isDigit(c) || c == '٫' || c == '+' || c == '\u2009'
+
+// A dot between two digits is a decimal point: it is part of the number (the Numeric font draws it as the separator).
+// A dot anywhere else (end of a sentence) is an ordinary letter-font character.
+private fun isNumberAt(s: String, i: Int): Boolean {
+    val c = s[i]
+    if (c == '.') return i > 0 && i < s.length - 1 && isDigit(s[i - 1]) && isDigit(s[i + 1])
+    return isNumberChar(c)
+}
+
+private fun withNumberFont(s: String): AnnotatedString = buildAnnotatedString {
     append(s)
-    // everything that is not a number: explicitly the Regular font
+    // everything that is not a number: explicitly the Text font
     addStyle(SpanStyle(fontFamily = LetterFont, fontWeight = FontWeight.Normal), 0, s.length)
     var i = 0
     while (i < s.length) {
-        if (isNumberChar(s[i])) {
+        if (isNumberAt(s, i)) {
             var j = i
-            while (j < s.length && isNumberChar(s[j])) j++
-            addStyle(SpanStyle(fontFamily = NumberFont, fontWeight = FontWeight.Bold), i, j)
+            while (j < s.length && isNumberAt(s, j)) j++
+            addStyle(SpanStyle(fontFamily = NumberFont, fontWeight = FontWeight.Normal), i, j)
             i = j
         } else i++
     }
 }
 
-// Bottom messages: a toast with the app's own fonts (Vazir Regular letters, Vazir Bold numbers).
+// Bottom messages: a toast with the app's own fonts (Vazirmatn Text letters, Vazirmatn Numeric numbers).
 private class ToastFontSpan(private val tf: android.graphics.Typeface) : android.text.style.MetricAffectingSpan() {
     override fun updateDrawState(p: android.text.TextPaint) { p.typeface = tf }
     override fun updateMeasureState(p: android.text.TextPaint) { p.typeface = tf }
@@ -218,16 +228,16 @@ private class ToastFontSpan(private val tf: android.graphics.Typeface) : android
 
 @Suppress("DEPRECATION")
 private fun appToast(context: android.content.Context, msg: String, long: Boolean = false) {
-    val regular = androidx.core.content.res.ResourcesCompat.getFont(context, R.font.vazir_text) ?: android.graphics.Typeface.DEFAULT
-    val bold = androidx.core.content.res.ResourcesCompat.getFont(context, R.font.vazir_bold) ?: android.graphics.Typeface.DEFAULT_BOLD
+    val letters = androidx.core.content.res.ResourcesCompat.getFont(context, R.font.vazirmatn_text) ?: android.graphics.Typeface.DEFAULT
+    val numbers = androidx.core.content.res.ResourcesCompat.getFont(context, R.font.vazirmatn_numeric) ?: android.graphics.Typeface.DEFAULT
     val sp = android.text.SpannableString(msg)
-    sp.setSpan(ToastFontSpan(regular), 0, msg.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+    sp.setSpan(ToastFontSpan(letters), 0, msg.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
     var i = 0
     while (i < msg.length) {
-        if (isNumberChar(msg[i])) {
+        if (isNumberAt(msg, i)) {
             var j = i
-            while (j < msg.length && isNumberChar(msg[j])) j++
-            sp.setSpan(ToastFontSpan(bold), i, j, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            while (j < msg.length && isNumberAt(msg, j)) j++
+            sp.setSpan(ToastFontSpan(numbers), i, j, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             i = j
         } else i++
     }
@@ -264,10 +274,8 @@ private fun Text(
     onTextLayout: (TextLayoutResult) -> Unit = {},
     style: TextStyle = LocalTextStyle.current
 ) {
-    // the usage tips keep their own font: no Regular/Bold spans on top of it
-    val ownFont = style.fontFamily == HelpFont
     androidx.compose.material3.Text(
-        text = if (ownFont) AnnotatedString(text) else withBoldNumbers(text),
+        text = withNumberFont(text),
         modifier = modifier,
         color = color,
         textAlign = textAlign ?: if (LocalInDialog.current) TextAlign.Right else null,
@@ -277,13 +285,13 @@ private fun Text(
         onTextLayout = onTextLayout,
         style = style.copy(
             fontFamily = if (style.fontFamily == null || style.fontFamily == FontFamily.Default) AppFont else style.fontFamily,
-            fontWeight = if (ownFont) FontWeight.Light else FontWeight.Normal
+            fontWeight = FontWeight.Normal
         )
     )
 }
 
 // Every piece of text uses this one size. It is the largest size at which a row of
-// five scores still fits the screen width (a row is about 17.8 em wide in Vazir Bold).
+// five scores still fits the screen width (a row is about 17.8 em wide in Vazirmatn Numeric).
 private val LocalTextSize = compositionLocalOf { 19f }
 
 // Text-size levels chosen in the settings: 0 = small, 1 = medium, 2 = large.
@@ -359,7 +367,7 @@ private const val SEP = "\u2009+\u2009"
 private fun String.toFa(): String = map {
     when {
         it in '0'..'9' -> FA_DIGITS[it - '0']
-        it == '.' -> '٫'
+        // the dot stays a dot: the Numeric font draws it as the decimal separator
         else -> it
     }
 }.joinToString("")
@@ -1347,7 +1355,7 @@ private fun GradeSumScreen(
         // The student's name: asked for as soon as the first score is typed (kept with the paper).
         if (sheet.entries.isNotEmpty()) {
             val nameStyle = TextStyle(
-                fontFamily = HelpFont,
+                fontFamily = AppFont,
                 fontSize = (LocalTextSize.current * 0.8f).sp,
                 fontWeight = FontWeight.Light,
                 color = sumText
@@ -1958,7 +1966,7 @@ private val MORE_TIPS = listOf(
 
 @Composable
 private fun HelpTips(color: Color, sizeSp: Float, tips: List<String>, singleLine: Boolean) {
-    val style = TextStyle(fontFamily = HelpFont, fontSize = sizeSp.sp, lineHeight = (sizeSp * 1.7f).sp, fontWeight = FontWeight.Light)
+    val style = TextStyle(fontFamily = AppFont, fontSize = sizeSp.sp, lineHeight = (sizeSp * 1.7f).sp, fontWeight = FontWeight.Light)
     Column {
         tips.forEach { tip ->
             Row(verticalAlignment = Alignment.Top) {
@@ -2491,7 +2499,7 @@ private fun NameDialog(
     var focused by remember { mutableStateOf(false) }
     val hintContent: (@Composable () -> Unit)? =
         if (!focused && text.isEmpty() && addHint != null) {
-            @Composable { Text(addHint, style = body.copy(fontFamily = HelpFont), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            @Composable { Text(addHint, style = body.copy(fontFamily = AppFont), color = MaterialTheme.colorScheme.onSurfaceVariant) }
         } else null
     val cancelButton: @Composable () -> Unit = { DialogTextButton(onClick = onDismiss) { Text("لغو", style = body) } }
     val dismissContent: (@Composable () -> Unit)? = if (swapButtons) null else cancelButton
@@ -2543,7 +2551,7 @@ private fun NameDialog(
                         value = text,
                         onValueChange = onText,
                         singleLine = true,
-                        textStyle = body.copy(fontFamily = HelpFont, fontWeight = FontWeight.Light),
+                        textStyle = body.copy(fontFamily = AppFont, fontWeight = FontWeight.Light),
                         modifier = Modifier.onFocusChanged { focused = it.isFocused },
                         placeholder = hintContent
                     )
@@ -2679,7 +2687,7 @@ private fun SearchBox(
         onValueChange = onValueChange,
         singleLine = true,
         textStyle = style.copy(
-            fontFamily = HelpFont,
+            fontFamily = AppFont,
             fontWeight = FontWeight.Light,
             color = MaterialTheme.colorScheme.onSurface
         ),
@@ -2702,7 +2710,7 @@ private fun SearchBox(
                     if (value.isEmpty() && hint != null) {
                         Text(
                             hint,
-                            style = style.copy(fontFamily = HelpFont),
+                            style = style.copy(fontFamily = AppFont),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -2751,7 +2759,7 @@ private fun ExamInlineEditor(
     var focused by remember { mutableStateOf(false) }
     val hintContent: (@Composable () -> Unit)? =
         if (!focused && text.isEmpty()) {
-            @Composable { Text(hint, style = body.copy(fontFamily = HelpFont), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            @Composable { Text(hint, style = body.copy(fontFamily = AppFont), color = MaterialTheme.colorScheme.onSurfaceVariant) }
         } else null
     Column(
         modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
@@ -2761,7 +2769,7 @@ private fun ExamInlineEditor(
             value = text,
             onValueChange = { text = it.take(20) },
             singleLine = true,
-            textStyle = body.copy(fontFamily = HelpFont, fontWeight = FontWeight.Light),
+            textStyle = body.copy(fontFamily = AppFont, fontWeight = FontWeight.Light),
             modifier = Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused },
             placeholder = hintContent
         )
@@ -2799,6 +2807,8 @@ private fun ExamInlineEditor(
                 date = picked
                 dateTouched = true
                 showPicker = false
+                // a new name is already typed: confirming the date finishes the whole edit here
+                if (text.isNotBlank()) onConfirm(text.trim(), picked)
             }
         )
     }
@@ -2949,7 +2959,7 @@ private fun KeyDialog(
                     singleLine = true,
                     isError = error,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    textStyle = body.copy(fontFamily = HelpFont, fontWeight = FontWeight.Light)
+                    textStyle = body.copy(fontFamily = AppFont, fontWeight = FontWeight.Light)
                 )
                 Text(
                     text = if (error) "عددی بین ۰٫۰۱ و ۹٫۹۹ وارد کن" else "فقط همین دکمه عوض می‌شه (تا ۹٫۹۹).",
@@ -3056,7 +3066,7 @@ private fun MemoryDialog(
                 val widest = allGroups.maxOfOrNull { g ->
                     listOf(groupTitle(g, true), groupInfo(g)).maxOf { line ->
                         textMeasurer.measure(
-                            text = withBoldNumbers(line),
+                            text = withNumberFont(line),
                             style = probe,
                             softWrap = false,
                             maxLines = 1
@@ -3380,7 +3390,7 @@ private fun ScoreDialog(initial: Int, onDismiss: () -> Unit, onConfirm: (Int) ->
                     singleLine = true,
                     isError = error,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    textStyle = body.copy(fontFamily = HelpFont, fontWeight = FontWeight.Light)
+                    textStyle = body.copy(fontFamily = AppFont, fontWeight = FontWeight.Light)
                 )
                 if (error) {
                     Text("عددی بین ۰ و ۱۰۰۰ وارد کن", color = MaterialTheme.colorScheme.error, style = body)
