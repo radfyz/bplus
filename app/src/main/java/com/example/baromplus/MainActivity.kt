@@ -34,13 +34,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathFillType
-import android.Manifest
-import android.content.pm.PackageManager
-import android.speech.RecognitionListener
+import android.app.Activity
 import android.speech.RecognizerIntent
-import android.speech.SpeechRecognizer
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.compose.runtime.DisposableEffect
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.shape.CircleShape
 import android.content.ActivityNotFoundException
@@ -1722,21 +1718,33 @@ private fun GearIcon(color: Color, modifier: Modifier = Modifier) {
     }
 }
 
-// The voice window: listens (Persian), shows what it heard as chips, and enters them only when "تأیید" is pressed.
+// The voice window: the system speech dialog listens (Persian), what it heard shows up here as chips,
+// and the scores go into the sheet only when "تأیید و وارد کردن" is pressed.
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun VoiceDialog(limit: Int, onDismiss: () -> Unit, onConfirm: (List<Int>) -> Unit) {
-    val context = LocalContext.current
     val body = TextStyle(fontFamily = AppFont, fontSize = LocalTextSize.current.sp, fontWeight = FontWeight.Bold)
     val scores = remember { mutableStateListOf<Int>() }
     var listening by remember { mutableStateOf(false) }
     var note by remember { mutableStateOf("") }
-    val recognizer = remember {
-        if (SpeechRecognizer.isRecognitionAvailable(context)) SpeechRecognizer.createSpeechRecognizer(context) else null
+    var lastHeard by remember { mutableStateOf("") }
+
+    val speechLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
+        listening = false
+        if (res.resultCode != Activity.RESULT_OK) return@rememberLauncherForActivityResult
+        val heard = res.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS).orEmpty()
+        lastHeard = heard.firstOrNull { parseSpokenScores(it, limit / 100).isNotEmpty() } ?: heard.firstOrNull().orEmpty()
+        val parsed = heard.asSequence().map { parseSpokenScores(it, limit / 100) }.firstOrNull { it.isNotEmpty() }.orEmpty()
+        val ok = parsed.filter { it <= limit }
+        scores.addAll(ok)
+        note = when {
+            parsed.isEmpty() -> "نمره\u200cای نفهمیدم، دوباره بگو"
+            ok.size < parsed.size -> "${(parsed.size - ok.size).toString().toFa()} مورد بیشتر از سقف بود و اضافه نشد"
+            else -> ""
+        }
     }
 
-    fun start() {
-        val r = recognizer ?: return
+    fun listen() {
         note = ""
         listening = true
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
@@ -1744,64 +1752,18 @@ private fun VoiceDialog(limit: Int, onDismiss: () -> Unit, onConfirm: (List<Int>
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, "fa-IR")
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "fa-IR")
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2500L)
+            putExtra(RecognizerIntent.EXTRA_PROMPT, "نمره\u200cها را بگو، مثلاً: هفده، پانزده و نیم، بیست")
         }
-        r.startListening(intent)
-    }
-
-    val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) {
-            start()
-        } else {
-            note = "اجازه\u0654 میکروفون لازمه؛ از تنظیمات گوشی بده"
+        try {
+            speechLauncher.launch(intent)
+        } catch (e: ActivityNotFoundException) {
+            listening = false
+            note = "تشخیص گفتار روی این گوشی نصب نیست"
         }
     }
 
-    fun listenOrAsk() {
-        if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) start()
-        else permLauncher.launch(Manifest.permission.RECORD_AUDIO)
-    }
-
-    DisposableEffect(recognizer) {
-        recognizer?.setRecognitionListener(object : RecognitionListener {
-            override fun onReadyForSpeech(params: Bundle?) {}
-            override fun onBeginningOfSpeech() {}
-            override fun onRmsChanged(rmsdB: Float) {}
-            override fun onBufferReceived(buffer: ByteArray?) {}
-            override fun onEndOfSpeech() {}
-            override fun onPartialResults(partialResults: Bundle?) {}
-            override fun onEvent(eventType: Int, params: Bundle?) {}
-
-            override fun onError(error: Int) {
-                listening = false
-                note = when (error) {
-                    SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "چیزی نشنیدم، دوباره میکروفون رو بزن"
-                    SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "برای تشخیص گفتار اینترنت لازمه"
-                    SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "اجازه\u0654 میکروفون داده نشده"
-                    SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "یه لحظه صبر کن و دوباره بزن"
-                    else -> "تشخیص گفتار خطا داد، دوباره بزن"
-                }
-            }
-
-            override fun onResults(results: Bundle?) {
-                listening = false
-                val heard = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
-                val parsed = heard.asSequence().map { parseSpokenScores(it, limit / 100) }.firstOrNull { it.isNotEmpty() }.orEmpty()
-                val ok = parsed.filter { it <= limit }
-                scores.addAll(ok)
-                note = when {
-                    parsed.isEmpty() -> "نمره\u200cای نفهمیدم، دوباره بگو"
-                    ok.size < parsed.size -> "${(parsed.size - ok.size).toString().toFa()} مورد بیشتر از سقف بود و اضافه نشد"
-                    else -> ""
-                }
-            }
-        })
-        onDispose { recognizer?.destroy() }
-    }
-
-    LaunchedEffect(Unit) {
-        if (recognizer == null) note = "تشخیص گفتار روی این گوشی نصب نیست" else listenOrAsk()
-    }
+    // the speech dialog opens right away; it can be opened again from the mic button
+    LaunchedEffect(Unit) { listen() }
 
     AppDialog(
         onDismissRequest = onDismiss,
@@ -1813,8 +1775,7 @@ private fun VoiceDialog(limit: Int, onDismiss: () -> Unit, onConfirm: (List<Int>
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 VoiceButton(active = listening) {
-                    if (recognizer == null) return@VoiceButton
-                    if (listening) recognizer.stopListening() else listenOrAsk()
+                    if (!listening) listen()
                 }
                 Text(
                     text = when {
@@ -1826,6 +1787,16 @@ private fun VoiceDialog(limit: Int, onDismiss: () -> Unit, onConfirm: (List<Int>
                     textAlign = TextAlign.Center,
                     style = body
                 )
+                if (lastHeard.isNotEmpty() && !listening) {
+                    Text(
+                        text = "شنیدم: $lastHeard",
+                        textAlign = TextAlign.Center,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                        color = Color(0xFFB0B0B0),
+                        style = body
+                    )
+                }
                 if (scores.isNotEmpty()) {
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
