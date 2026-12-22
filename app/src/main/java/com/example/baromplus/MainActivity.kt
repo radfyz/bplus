@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.ui.graphics.SolidColor
@@ -971,6 +972,8 @@ private fun GradeSumScreen(
     var emptyHint by remember { mutableIntStateOf(0) }
     // true when opened from "show memory": only the score list, no average and no chart
     var memListOnly by remember { mutableStateOf(false) }
+    var showProgress by remember { mutableStateOf(false) }
+    var nameFocused by remember { mutableStateOf(false) }
     // names added from the edit dialogs, so they can be picked again later
     val schools = remember { mutableStateListOf<String>().also { it.addAll(initial.schools) } }
     val classes = remember { mutableStateListOf<Pair<String, String>>().also { it.addAll(initial.classes) } }
@@ -1496,6 +1499,27 @@ private fun GradeSumScreen(
                     .background(sumBg)
                     .padding(horizontal = 12.dp, vertical = 10.dp)
             ) {
+                // names already used in this class, so one student is not saved with two spellings
+                val typed = searchKey(sheet.student.trim())
+                val suggestions = if (!nameFocused || typed.isEmpty()) emptyList() else memory
+                    .filter { it.school == school && it.cls == cls && it.student.isNotBlank() }
+                    .map { it.student }.distinct()
+                    .filter { searchKey(it).contains(typed) && searchKey(it) != typed }.take(4)
+                androidx.compose.material3.DropdownMenu(
+                    expanded = suggestions.isNotEmpty(),
+                    onDismissRequest = { focusManager.clearFocus() },
+                    properties = androidx.compose.ui.window.PopupProperties(focusable = false)
+                ) {
+                    suggestions.forEach { n ->
+                        androidx.compose.material3.DropdownMenuItem(
+                            text = { Text(n) },
+                            onClick = {
+                                update { it.copy(student = n) }
+                                focusManager.clearFocus()
+                            }
+                        )
+                    }
+                }
                 BasicTextField(
                     value = sheet.student,
                     onValueChange = { v ->
@@ -1507,7 +1531,7 @@ private fun GradeSumScreen(
                     cursorBrush = SolidColor(sumText),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                     keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().onFocusChanged { nameFocused = it.isFocused },
                     decorationBox = { inner ->
                         if (sheet.student.isEmpty()) {
                             // the letters not typed yet are transparent, so the line keeps its full size
@@ -1666,9 +1690,8 @@ private fun GradeSumScreen(
                     memMark = cur to emptyList()
                 }
             }
-            PillButton(text = "میانگین", modifier = Modifier.weight(1f), outline = AccentGreen) {
-                memListOnly = false
-                showMemory = true
+            PillButton(text = "پیشرفت", modifier = Modifier.weight(1f), outline = AccentGreen) {
+                showProgress = true
             }
         }
 
@@ -1842,6 +1865,19 @@ private fun GradeSumScreen(
                 }
             },
             onDismiss = { showPhotos = false }
+        )
+    }
+
+    if (showProgress) {
+        ProgressDialog(
+            papers = memory.filter { it.school == school && it.cls == cls },
+            dates = examDates,
+            onDismiss = { showProgress = false },
+            onExams = {
+                showProgress = false
+                memListOnly = false
+                showMemory = true
+            }
         )
     }
 
@@ -2109,7 +2145,7 @@ private fun GradeSumScreen(
                         }
                         deleteIdx = null
                         showSheets = true
-                    }) { Text("حذف", color = if (dark) OverRedDark else OverRed, style = body) }
+                    }) { TrashIcon(if (dark) OverRedDark else OverRed) }
                 },
                 dismissButton = {
                     DialogTextButton(onClick = { deleteIdx = null; showSheets = true }) { Text("لغو", style = body) }
@@ -2785,10 +2821,8 @@ private fun NameDialog(
                                             .padding(vertical = 8.dp)
                                     )
                                     if (onEditSaved != null) {
-                                        Text(
-                                            text = "ویرایش",
-                                            style = body,
-                                            color = MaterialTheme.colorScheme.primary,
+                                        PencilIcon(
+                                            MaterialTheme.colorScheme.primary,
                                             modifier = Modifier
                                                 .clickableNoRipple { onEditSaved(s) }
                                                 .padding(8.dp)
@@ -3136,9 +3170,9 @@ private fun SheetsDialog(
                                 .clickableNoRipple { onSelect(i) }
                                 .padding(vertical = 12.dp)
                         )
-                        DialogTextButton(onClick = { onRename(i) }) { Text("ویرایش", style = small) }
+                        DialogTextButton(onClick = { onRename(i) }) { PencilIcon(MaterialTheme.colorScheme.primary) }
                         if (sheets.size > 1) {
-                            DialogTextButton(onClick = { onDelete(i) }) { Text("حذف", style = small) }
+                            DialogTextButton(onClick = { onDelete(i) }) { TrashIcon(MaterialTheme.colorScheme.primary) }
                         }
                     }
                 }
@@ -3457,28 +3491,15 @@ private fun MemoryDialog(
                                                         animationSpec = androidx.compose.animation.core.tween(250),
                                                         label = "editFade"
                                                     )
-                                                    if (g.second.isNotBlank()) Text(
-                                                        text = "ویرایش",
-                                                        color = MaterialTheme.colorScheme.primary,
-                                                        style = body,
-                                                        maxLines = 1,
-                                                        softWrap = false,
+                                                    if (g.second.isNotBlank()) PencilIcon(
+                                                        MaterialTheme.colorScheme.primary,
                                                         modifier = Modifier
                                                             .alpha(editAlpha)
                                                             .clickableNoRipple { if (!editing) { editGroup = g; delGroup = null } }
                                                             .padding(end = 8.dp)
                                                     )
-                                                    // Vazir draws "حذف" about 0.165 em higher than "ویرایش": moved down to the same line
-                                                    val ts = LocalTextSize.current
-                                                    Text(
-                                                        text = if (delGroup == g) "مطمئنی؟" else "حذف",
-                                                        color = accent,
-                                                        style = body,
-                                                        maxLines = 1,
-                                                        softWrap = false,
-                                                        modifier = Modifier
-                                                            .offset { IntOffset(0, if (delGroup == g) 0 else (ts.sp.toPx() * 0.165f).roundToInt()) }
-                                                            .clickableNoRipple {
+                                                    val delTap = Modifier
+                                                    .clickableNoRipple {
                                                                 if (delGroup == g) {
                                                                     deleteExam(g)
                                                                     delGroup = null
@@ -3488,8 +3509,8 @@ private fun MemoryDialog(
                                                                     delGroup = g
                                                                 }
                                                             }
-                                                            .padding(end = 8.dp)
-                                                    )
+                                                if (delGroup == g) Text("مطمئنی؟", color = accent, style = body, maxLines = 1, softWrap = false, modifier = delTap)
+                                                else TrashIcon(accent, delTap)
                                                 }
                                             }
                                             // the count (and the date) is always under the exam name, shown in full
@@ -3566,26 +3587,15 @@ private fun MemoryDialog(
                                                 }
                                             }
                                             // same spacing as "edit" and "delete" of the exams above, so the words line up in columns
-                                            Text(
-                                                text = "ویرایش",
-                                                color = MaterialTheme.colorScheme.primary,
-                                                style = body,
-                                                maxLines = 1,
-                                                softWrap = false,
+                                            PencilIcon(
+                                                MaterialTheme.colorScheme.primary,
                                                 modifier = Modifier
                                                     .clickableNoRipple { editIdx = iv.index }
                                                     .padding(end = 8.dp, top = 8.dp, bottom = 8.dp)
                                             )
-                                            // Vazir draws "حذف" about 0.165 em higher than "ویرایش", so it is moved down to sit on the same line
-                                            val ts = LocalTextSize.current
-                                            Text(
-                                                text = "حذف",
-                                                color = MaterialTheme.colorScheme.primary,
-                                                style = body,
-                                                maxLines = 1,
-                                                softWrap = false,
+                                            TrashIcon(
+                                                MaterialTheme.colorScheme.primary,
                                                 modifier = Modifier
-                                                    .offset { IntOffset(0, (ts.sp.toPx() * 0.165f).roundToInt()) }
                                                     .clickableNoRipple {
                                                         openIdx = null
                                                         redEntry = null
@@ -3619,7 +3629,7 @@ private fun MemoryDialog(
                                                         onLongPressScore = { ei ->
                                                             if (redEntry == null) {
                                                                 if (iv.value.entries.size <= 1) {
-                                                                    appToast(context, "برای پاک کردن این برگه، «حذف» رو بزن")
+                                                                    appToast(context, "برای پاک کردن این برگه، دکمه\u0654 سطل زباله رو بزن")
                                                                 } else {
                                                                     onBuzz()
                                                                     redEntry = iv.index to ei
@@ -3927,5 +3937,101 @@ private fun BarChart(scores: List<Int>, avg: Double, lineColor: Color) {
                 .height(2.dp)
                 .background(lineColor)
         )
+    }
+}
+
+// One student's scores in every exam of the current class, oldest first (right to left in the chart).
+@Composable
+private fun ProgressDialog(
+    papers: List<Mem>,
+    dates: Map<Triple<String, String, String>, String>,
+    onDismiss: () -> Unit,
+    onExams: () -> Unit
+) {
+    var student by remember { mutableStateOf<String?>(null) }
+    AppDialog(
+        onDismissRequest = { if (student != null) student = null else onDismiss() },
+        confirmButton = {
+            DialogTextButton(onClick = { if (student != null) student = null else onDismiss() }) {
+                Text(if (student != null) "بازگشت" else "بستن")
+            }
+        },
+        dismissButton = { DialogTextButton(onClick = onExams) { Text("آزمون‌ها و آمار") } },
+        title = { Text(student ?: "پیشرفت", modifier = Modifier.fillMaxWidth()) },
+        text = {
+            val style = TextStyle(fontSize = LocalTextSize.current.sp)
+            Column(
+                modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                val name = student
+                if (name == null) {
+                    val names = papers.map { it.student }.filter { it.isNotBlank() }.distinct().sortedBy { searchKey(it) }
+                    if (papers.isNotEmpty()) {
+                        Text("میانگین کلاس: ${fmtAvg(papers.sumOf { it.score }, papers.size)}", Modifier.fillMaxWidth(), style = style)
+                    }
+                    if (names.isEmpty()) {
+                        Text("برای این کلاس هنوز نمره‌ای با نام دانش‌آموز ذخیره نشده.", Modifier.fillMaxWidth(), style = style)
+                    }
+                    names.forEach { n ->
+                        Text(n, Modifier.fillMaxWidth().clickable { student = n }.padding(vertical = 8.dp), style = style)
+                    }
+                } else {
+                    val mine = papers.filter { it.student == name }.sortedBy { p ->
+                        parseJalali(dates[Triple(p.school, p.cls, p.exam)] ?: "")
+                            ?.let { it.first * 10000 + it.second * 100 + it.third } ?: Int.MAX_VALUE
+                    }
+                    if (mine.size > 1) {
+                        val color = AccentGreen
+                        val top = maxOf(2000, mine.maxOf { it.score }).toFloat()
+                        Canvas(modifier = Modifier.fillMaxWidth().height(120.dp).padding(8.dp)) {
+                            val pts = mine.mapIndexed { i, p ->
+                                Offset(size.width * (1f - i.toFloat() / (mine.size - 1)), size.height * (1f - p.score / top))
+                            }
+                            pts.zipWithNext().forEach { (a, b) -> drawLine(color, a, b, strokeWidth = 3.dp.toPx()) }
+                            pts.forEach { drawCircle(color, 5.dp.toPx(), it) }
+                        }
+                    }
+                    mine.forEach { p ->
+                        val exam = papers.filter { it.exam == p.exam }
+                        val sum = exam.sumOf { it.score }
+                        val diff = p.score * exam.size - sum
+                        val compare = if (diff == 0) "برابر میانگین"
+                            else fmtAvg(kotlin.math.abs(diff), exam.size) + if (diff > 0) " بالاتر از میانگین" else " پایین‌تر از میانگین"
+                        val date = dayMonthFa(dates[Triple(p.school, p.cls, p.exam)] ?: "")
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Text("${p.exam.ifBlank { "بدون نام" }}: ${fmtTotal(p.score)}", Modifier.fillMaxWidth(), style = style)
+                            Text(listOf(date, compare).filter { it.isNotBlank() }.joinToString("، "), Modifier.fillMaxWidth(), style = style.copy(color = Color.Gray))
+                        }
+                    }
+                }
+            }
+        }
+    )
+}
+
+// pencil = edit, trash can = delete (about the height of one line of text)
+@Composable
+private fun PencilIcon(color: Color, modifier: Modifier = Modifier) {
+    val side = with(LocalDensity.current) { (LocalTextSize.current * 1.15f).sp.toDp() }
+    Canvas(modifier = modifier.size(side)) {
+        val u = size.width / 24f
+        fun line(x1: Float, y1: Float, x2: Float, y2: Float) =
+            drawLine(color, Offset(x1 * u, y1 * u), Offset(x2 * u, y2 * u), 1.8f * u, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+        line(4f, 20f, 5f, 15f); line(5f, 15f, 16f, 4f); line(16f, 4f, 20f, 8f)
+        line(20f, 8f, 9f, 19f); line(9f, 19f, 4f, 20f); line(13.5f, 6.5f, 17.5f, 10.5f)
+    }
+}
+
+@Composable
+private fun TrashIcon(color: Color, modifier: Modifier = Modifier) {
+    val side = with(LocalDensity.current) { (LocalTextSize.current * 1.15f).sp.toDp() }
+    Canvas(modifier = modifier.size(side)) {
+        val u = size.width / 24f
+        fun line(x1: Float, y1: Float, x2: Float, y2: Float) =
+            drawLine(color, Offset(x1 * u, y1 * u), Offset(x2 * u, y2 * u), 1.8f * u, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+        line(4f, 6f, 20f, 6f); line(9f, 6f, 9f, 3.5f); line(9f, 3.5f, 15f, 3.5f); line(15f, 3.5f, 15f, 6f)
+        line(6f, 6f, 7f, 21f); line(7f, 21f, 17f, 21f); line(17f, 21f, 18f, 6f)
+        line(10f, 10f, 10f, 17f); line(14f, 10f, 14f, 17f)
     }
 }
