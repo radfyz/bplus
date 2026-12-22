@@ -3619,11 +3619,10 @@ private fun MemoryDialog(
                                     confirmDelete = true
                                 }
                             }) {
-                                Text(
-                                    text = if (confirmDelete) "مطمئنی؟ دوباره بزن" else "حذف کل این آزمون",
-                                    color = accent,
-                                    style = body
-                                )
+                                if (confirmDelete) Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text("مطمئنی؟ دوباره بزن", color = accent, style = body)
+                                    CountdownRing(color = accent, millis = 3000, modifier = Modifier.padding(start = 8.dp))
+                                } else Text("حذف کل این آزمون", color = accent, style = body)
                             }
 
                             // fixed (does not scroll): the average and the bar chart
@@ -3736,6 +3735,29 @@ private fun StatsDialog(title: String, scores: List<Int>, onDismiss: () -> Unit)
         },
         confirmButton = {}
     )
+}
+
+// A round ring that fills up over "millis": the time left to confirm.
+@Composable
+private fun CountdownRing(color: Color, millis: Int, modifier: Modifier = Modifier) {
+    val progress = remember { androidx.compose.animation.core.Animatable(0f) }
+    LaunchedEffect(Unit) {
+        progress.animateTo(1f, androidx.compose.animation.core.tween(millis, easing = androidx.compose.animation.core.LinearEasing))
+    }
+    val size = with(LocalDensity.current) { LocalTextSize.current.sp.toDp() }
+    Canvas(modifier = modifier.size(size)) {
+        val stroke = androidx.compose.ui.graphics.drawscope.Stroke(width = this.size.width * 0.16f)
+        drawCircle(color.copy(alpha = 0.25f), radius = (this.size.width - stroke.width) / 2, style = stroke)
+        drawArc(
+            color = color,
+            startAngle = -90f,
+            sweepAngle = 360f * progress.value,
+            useCenter = false,
+            topLeft = androidx.compose.ui.geometry.Offset(stroke.width / 2, stroke.width / 2),
+            size = androidx.compose.ui.geometry.Size(this.size.width - stroke.width, this.size.height - stroke.width),
+            style = stroke
+        )
+    }
 }
 
 // A grey pill with a curved arrow: left = undo, right (mirrored) = redo.
