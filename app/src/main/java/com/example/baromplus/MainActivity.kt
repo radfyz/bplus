@@ -1310,6 +1310,9 @@ private fun GradeSumScreen(
         }
 
         // Hint bar (same place and text size as the restore bar): camera or "add to memory" pressed before any score
+        // the first score entered ends the hint for good (it must not come back when the sheet is emptied again)
+        val hasScores = sheet.entries.isNotEmpty()
+        LaunchedEffect(hasScores) { if (hasScores) cameraHint = false }
         if (cameraHint && sheet.entries.isEmpty()) {
             LaunchedEffect(Unit) {
                 delay(6000)
@@ -1595,6 +1598,7 @@ private fun GradeSumScreen(
                     }
                     // the total is zero again and all entered scores are cleared
                     cleared = null
+                    cameraHint = false
                     update { it.copy(entries = emptyList(), photos = emptyList(), student = "") }
                     memMark = cur to emptyList()
                 }
