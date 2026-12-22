@@ -441,6 +441,9 @@ private data class MemUndo(
     val label: String
 )
 
+// One step of the memory window's undo / redo. "after" is set only for a score removed from inside a paper.
+private class MemStep(val undo: () -> Unit, val redo: () -> Unit, val group: Pair<String, String>, val after: Mem? = null)
+
 // "school/ class/ exam" in one line (a space after every slash); empty names are left out
 private fun groupLabel(g: Pair<String, String>, school: String = ""): String =
     listOf(school, g.first, g.second).filter { it.isNotBlank() }.joinToString("/ ").ifEmpty { "بدون نام" }
@@ -1818,7 +1821,7 @@ private fun GradeSumScreen(
                 memUndo = null
             },
             onDelete = { idx ->
-                var removedExam: MemUndo? = null
+                var removed: MemUndo? = null
                 val m = memory.getOrNull(idx)
                 if (m != null) {
                     val key = Triple(m.school, m.cls, m.exam)
@@ -1830,17 +1833,25 @@ private fun GradeSumScreen(
                         forgetExam(m.school, m.cls, m.exam)
                     }
                     memUndo = MemUndo(listOf(idx to m), if (gone) key else null, if (gone) date else null, "برگه پاک شد")
-                    if (gone) removedExam = memUndo
+                    removed = memUndo
                 }
-                removedExam
+                removed
+            },
+            onReplace = { old, new ->
+                val i = memory.indexOf(old)
+                if (i >= 0) memory[i] = new
             },
             onDeleteEntry = { idx, ei ->
+                var change: Pair<Mem, Mem>? = null
                 val m = memory.getOrNull(idx)
                 if (m != null && ei in m.entries.indices && m.entries.size > 1) {
                     val left = m.entries.toMutableList().also { it.removeAt(ei) }
                     // the total follows the scores, as on the main screen
-                    memory[idx] = m.copy(entries = left, score = left.sum())
+                    val new = m.copy(entries = left, score = left.sum())
+                    memory[idx] = new
+                    change = m to new
                 }
+                change
             },
             onBuzz = { buzzer.strong() },
             onEditInMain = { idx -> editInMain(idx) },
@@ -3101,7 +3112,8 @@ private fun MemoryDialog(
     onEdit: (Int, Int) -> Unit,
     onDelete: (Int) -> MemUndo?,
     onRestore: (MemUndo) -> Unit,
-    onDeleteEntry: (Int, Int) -> Unit,
+    onDeleteEntry: (Int, Int) -> Pair<Mem, Mem>?,
+    onReplace: (Mem, Mem) -> Unit,
     onBuzz: () -> Unit,
     onEditInMain: (Int) -> Unit,
     onPhotosChange: (Int, (List<String>) -> List<String>) -> Unit,
@@ -3128,12 +3140,34 @@ private fun MemoryDialog(
             confirmDelete = false
         }
     }
-    // deleted exams, for undo / redo; forgotten when the window closes
-    val undoStack = remember { mutableStateListOf<MemUndo>() }
-    val redoStack = remember { mutableStateListOf<MemUndo>() }
-    fun deleteExam(g: Pair<String, String>) {
+    // deletions made in this window, for undo / redo; forgotten when the window closes
+    val undoStack = remember { mutableStateListOf<MemStep>() }
+    val redoStack = remember { mutableStateListOf<MemStep>() }
+    fun record(step: MemStep) {
         redoStack.clear()
-        undoStack.add(onDeleteGroup(g))
+        undoStack.add(step)
+    }
+    fun deleteExam(g: Pair<String, String>) {
+        val u = onDeleteGroup(g)
+        record(MemStep(undo = { onRestore(u) }, redo = { onDeleteGroup(g) }, group = g))
+    }
+    fun deletePaper(idx: Int) {
+        val u = onDelete(idx) ?: return
+        val paper = u.items.first().second
+        record(MemStep(
+            undo = { onRestore(u) },
+            redo = { val i = memory.indexOf(paper); if (i >= 0) onDelete(i) },
+            group = paper.cls to paper.exam
+        ))
+    }
+    fun deleteScore(idx: Int, ei: Int) {
+        val (old, new) = onDeleteEntry(idx, ei) ?: return
+        record(MemStep(undo = { onReplace(new, old) }, redo = { onReplace(old, new) }, group = old.cls to old.exam, after = new))
+    }
+    // a paper changed in another way: its removed scores can no longer be put back
+    fun forgetScoreSteps(changed: (Mem) -> Boolean) {
+        redoStack.clear()
+        undoStack.removeAll { step -> step.after?.let(changed) == true }
     }
     // exam name tapped: its options (edit / delete) show next to it; the edit box opens under it
     var menuGroup by remember { mutableStateOf<Pair<String, String>?>(null) }
@@ -3152,8 +3186,7 @@ private fun MemoryDialog(
         val r = redEntry
         if (r != null) {
             delay(250)
-            redoStack.clear()
-            onDeleteEntry(r.first, r.second)
+            deleteScore(r.first, r.second)
             redEntry = null
         }
     }
@@ -3225,24 +3258,25 @@ private fun MemoryDialog(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 if (undoStack.isNotEmpty() || redoStack.isNotEmpty()) {
-                                    fun closeMenus() {
+                                    fun apply(step: MemStep, action: () -> Unit) {
+                                        action()
+                                        picked = step.group
                                         menuGroup = null
                                         editGroup = null
                                         delGroup = null
-                                        openIdx = null
                                         confirmDelete = false
+                                        // a removed score: its paper stays open, so the change can be seen
+                                        if (step.after == null) openIdx = null
                                     }
                                     HistoryButton(redo = false, enabled = undoStack.isNotEmpty()) {
-                                        val u = undoStack.removeAt(undoStack.lastIndex)
-                                        onRestore(u)
-                                        redoStack.add(u)
-                                        u.examKey?.let { picked = it.second to it.third }
-                                        closeMenus()
+                                        val step = undoStack.removeAt(undoStack.lastIndex)
+                                        apply(step, step.undo)
+                                        redoStack.add(step)
                                     }
                                     HistoryButton(redo = true, enabled = redoStack.isNotEmpty()) {
-                                        val u = redoStack.removeAt(redoStack.lastIndex)
-                                        u.examKey?.let { undoStack.add(onDeleteGroup(it.second to it.third)) }
-                                        closeMenus()
+                                        val step = redoStack.removeAt(redoStack.lastIndex)
+                                        apply(step, step.redo)
+                                        undoStack.add(step)
                                     }
                                 }
                             }
@@ -3358,7 +3392,7 @@ private fun MemoryDialog(
                                                         // an exam without a name: a date needs a name to belong to
                                                         if (newDate != null) appToast(context, "ابتدا نام آزمون را وارد کنید...") else editGroup = null
                                                     } else {
-                                                        redoStack.clear()
+                                                        forgetScoreSteps { it.cls == g.first && it.exam == g.second }
                                                         onRenameGroup(g, name, newDate)
                                                         if (name.isNotBlank()) picked = g.first to name
                                                         editGroup = null
@@ -3423,8 +3457,7 @@ private fun MemoryDialog(
                                                     .clickableNoRipple {
                                                         openIdx = null
                                                         redEntry = null
-                                                        redoStack.clear()
-                                                        onDelete(iv.index)?.let { undoStack.add(it) }
+                                                        deletePaper(iv.index)
                                                     }
                                                     .padding(end = 8.dp, top = 8.dp, bottom = 8.dp)
                                             )
@@ -3529,7 +3562,8 @@ private fun MemoryDialog(
                     onEditInMain(idx)
                 }) else null,
                 onConfirm = { v ->
-                    redoStack.clear()
+                    val before = memory.getOrNull(idx)
+                    forgetScoreSteps { it == before }
                     onEdit(idx, v)
                     editIdx = null
                 }
@@ -3542,8 +3576,8 @@ private fun MemoryDialog(
         if (shownPhotos != null) {
             PhotosDialog(
                 names = shownPhotos,
-                onRemove = { n -> onPhotosChange(idx) { l -> l - n } },
-                onRestore = { i, n -> onPhotosChange(idx) { l -> l.toMutableList().also { x -> x.add(i.coerceIn(0, x.size), n) } } },
+                onRemove = { n -> val before = memory.getOrNull(idx); forgetScoreSteps { it == before }; onPhotosChange(idx) { l -> l - n } },
+                onRestore = { i, n -> val before = memory.getOrNull(idx); forgetScoreSteps { it == before }; onPhotosChange(idx) { l -> l.toMutableList().also { x -> x.add(i.coerceIn(0, x.size), n) } } },
                 onDismiss = { viewIdx = null }
             )
         }
