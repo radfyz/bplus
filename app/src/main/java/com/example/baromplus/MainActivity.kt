@@ -865,6 +865,12 @@ private fun GradeSumScreen(
             notice = null
         }
     }
+    // while the "all three names" message is typed, the empty name buttons are drawn in the accent text color
+    // (the color of "بازگردانی"); it fades back together with the message
+    fun emptyNameColor(value: String): Color =
+        if (notice != null && noticeTyped && value.isBlank())
+            androidx.compose.ui.graphics.lerp(Ink, AccentSoft, noticeAlpha.value)
+        else Ink
     // camera tapped with no student name: the name box's hint turns white and is typed out (0 = normal; each tap restarts it)
     var nameWarn by remember { mutableIntStateOf(0) }
     // the white hint is typed out letter by letter (typewriter, starting from the right) on every such tap
@@ -1210,7 +1216,7 @@ private fun GradeSumScreen(
                         .padding(start = 5.dp, end = 5.dp, top = 6.dp),
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    PillButton(text = school.ifBlank { "نام مدرسه" }, modifier = Modifier.width(keyW * 3 + 10.dp)) { editField = 0 }
+                    PillButton(text = school.ifBlank { "نام مدرسه" }, modifier = Modifier.width(keyW * 3 + 10.dp), textColor = emptyNameColor(school)) { editField = 0 }
                     AppMenuButton(width = keyW, onHelp = { showHelp = true }, onSettings = { showSettings = true })
                 }
 
@@ -1223,8 +1229,8 @@ private fun GradeSumScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    PillButton(text = cls.ifBlank { "نام کلاس" }, modifier = Modifier.weight(1f)) { editField = 1 }
-                    PillButton(text = exam.ifBlank { "نام آزمون" }, modifier = Modifier.weight(1f)) { editField = 2 }
+                    PillButton(text = cls.ifBlank { "نام کلاس" }, modifier = Modifier.weight(1f), textColor = emptyNameColor(cls)) { editField = 1 }
+                    PillButton(text = exam.ifBlank { "نام آزمون" }, modifier = Modifier.weight(1f), textColor = emptyNameColor(exam)) { editField = 2 }
                     Box(
                         modifier = Modifier
                             .width(keyW)
@@ -2186,6 +2192,7 @@ private fun PillButton(
     modifier: Modifier = Modifier,
     background: Color = ButtonFill,
     outline: Color? = null,
+    textColor: Color = Ink,
     onClick: () -> Unit
 ) {
     val shape = ButtonShape
@@ -2200,7 +2207,7 @@ private fun PillButton(
     ) {
         Text(
             text = text,
-            color = Ink,
+            color = textColor,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             style = TextStyle(fontFamily = AppFont, fontSize = LocalTextSize.current.sp, fontWeight = FontWeight.Bold)
