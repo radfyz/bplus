@@ -1507,8 +1507,9 @@ private fun GradeSumScreen(
                     .filter { searchKey(it).contains(typed) && searchKey(it) != typed }.take(4)
                 androidx.compose.material3.DropdownMenu(
                     expanded = suggestions.isNotEmpty(),
-                    onDismissRequest = { focusManager.clearFocus() },
-                    properties = androidx.compose.ui.window.PopupProperties(focusable = false)
+                    // taps on the keyboard count as "outside": they must not take the focus from the name
+                    onDismissRequest = {},
+                    properties = androidx.compose.ui.window.PopupProperties(focusable = false, dismissOnClickOutside = false)
                 ) {
                     suggestions.forEach { n ->
                         androidx.compose.material3.DropdownMenuItem(
