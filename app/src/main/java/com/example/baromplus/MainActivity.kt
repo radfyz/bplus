@@ -1740,17 +1740,15 @@ private fun GradeSumScreen(
             onConfirm = { v ->
                 // a name that was typed and confirmed (or picked) is always kept in the saved list
                 addSaved(f, v)
-                if (f == 0 && v != school) {
-                    memMark = null
-                    cls = "" // the class belongs to the old school
-                    exam = "" // and so does its exam
-                }
-                if (f == 1 && v != cls) {
-                    memMark = null
-                    exam = "" // the exam belongs to the old class
-                }
+                // Only replacing a name that was already there changes things. Filling in an empty name
+                // (in any order) keeps the other names and the entered scores.
                 val oldName = when (f) { 0 -> school; 1 -> cls; else -> exam }
-                if (v != oldName) {
+                if (oldName.isNotBlank() && v != oldName) {
+                    if (f == 0) {
+                        cls = "" // the class belongs to the old school
+                        exam = "" // and so does its exam
+                    }
+                    if (f == 1) exam = "" // the exam belongs to the old class
                     // a different school / class / exam: the entered scores are cleared, the total is zero
                     memMark = null
                     cleared = null
