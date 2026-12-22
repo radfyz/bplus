@@ -903,7 +903,7 @@ private fun GradeSumScreen(
     // camera tapped with no student name: the name box's hint turns white and is typed out (0 = normal; each tap restarts it)
     var nameWarn by remember { mutableIntStateOf(0) }
     // the white hint is typed out letter by letter (typewriter, starting from the right) on every such tap
-    val nameHint = "نام دانش‌آموز رو بنویس..."
+    val nameHint = "نام (و/یا) نام خانوادگی دانش‌آموز را وارد کنید..."
     var nameHintShown by remember { mutableIntStateOf(nameHint.length) }
     LaunchedEffect(nameWarn) {
         if (nameWarn > 0) {
@@ -1512,6 +1512,13 @@ private fun GradeSumScreen(
                         if (sheet.student.isEmpty()) {
                             // the letters not typed yet are transparent, so the line keeps its full size
                             val hintColor = if (nameWarn > 0) Color.White else sumText.copy(alpha = 0.5f)
+                            val hintStyle = nameStyle.copy(color = hintColor, fontFamily = AppFont, fontWeight = FontWeight.Normal)
+                            val measurer = rememberTextMeasurer()
+                            // too long for a narrow screen: the hint gets smaller so it stays on one line
+                            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                                val avail = with(LocalDensity.current) { maxWidth.toPx() }
+                                val w = measurer.measure(nameHint, style = hintStyle, softWrap = false, maxLines = 1).size.width
+                                val fit = if (w > avail) avail / w * 0.98f else 1f
                             androidx.compose.material3.Text(
                                 text = buildAnnotatedString {
                                     append(nameHint)
@@ -1521,8 +1528,11 @@ private fun GradeSumScreen(
                                 },
                                 color = hintColor,
                                 // nameStyle carries its own color, so the hint color has to replace it
-                                style = nameStyle.copy(color = hintColor, fontFamily = AppFont, fontWeight = FontWeight.Normal)
+                                style = if (fit < 1f) hintStyle.copy(fontSize = hintStyle.fontSize * fit) else hintStyle,
+                                maxLines = 1,
+                                softWrap = false
                             )
+                            }
                         }
                         inner()
                     }
@@ -3221,8 +3231,13 @@ private fun MemoryDialog(
     val shown = memory.withIndex().filter { it.value.school == school }
     val allGroups = shown.map { it.value.cls to it.value.exam }.distinct()
     var query by remember { mutableStateOf("") }
+    val q = searchKey(query)
+    fun studentMatches(m: Mem) = q.isNotBlank() && searchKey(m.student).contains(q)
     val groups = if (query.isBlank()) allGroups
-        else allGroups.filter { searchKey(groupLabel(it)).contains(searchKey(query)) }
+        else allGroups.filter { g ->
+            searchKey(groupLabel(g)).contains(q) ||
+                shown.any { it.value.cls == g.first && it.value.exam == g.second && studentMatches(it.value) }
+        }
     var picked by remember { mutableStateOf<Pair<String, String>?>(if (curKey in groups) curKey else groups.lastOrNull()) }
     var confirmDelete by remember { mutableStateOf(false) }
     // "مطمئنی؟ دوباره بزن" stays for 3 seconds, then "حذف کل این آزمون" comes back
@@ -3290,6 +3305,9 @@ private fun MemoryDialog(
     val items = if (sel == null) emptyList<IndexedValue<Mem>>()
     else shown.filter { it.value.cls == sel.first && it.value.exam == sel.second }
     val scores = items.map { it.value.score }
+    // papers found by the student's name (none when the search matched the exam's own name)
+    val hits = if (sel == null || searchKey(groupLabel(sel)).contains(q)) emptyList<IndexedValue<Mem>>()
+    else items.filter { studentMatches(it.value) }
     val textMeasurer = rememberTextMeasurer()
 
     // every exam: the name line "school/ class/ exam" and, under it, "(count)" followed by "(date)" if it has one
@@ -3339,7 +3357,7 @@ private fun MemoryDialog(
                                     editGroup = null
                                     delGroup = null
                                 },
-                                hint = "نام آزمون را وارد کنید...",
+                                hint = "نام آزمون یا دانش‌آموز...",
                                 style = body,
                                 modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp)
                             )
@@ -3513,7 +3531,12 @@ private fun MemoryDialog(
                                     }
                                 }
 
-                                if (listOnly) items.forEachIndexed { k, iv ->
+                                // found by student name, on the average page: the student's scores in this exam
+                                if (!listOnly) hits.forEach { iv ->
+                                    Text("${iv.value.student}: ${fmtTotal(iv.value.score)}", style = body)
+                                }
+
+                                if (listOnly) items.withIndex().filter { hits.isEmpty() || it.value in hits }.forEach { (k, iv) ->
                                     Column(modifier = Modifier.fillMaxWidth()) {
                                         Row(verticalAlignment = Alignment.CenterVertically) {
                                             // tap a score: its typed scores open (or close) under it
@@ -3571,6 +3594,7 @@ private fun MemoryDialog(
                                                     .padding(end = 8.dp, top = 8.dp, bottom = 8.dp)
                                             )
                                         }
+                                        if (openIdx != iv.index && iv in hits) Text(iv.value.student, style = body)
                                         if (openIdx == iv.index) {
                                             // the student's name sits between the score and its typed scores
                                             if (iv.value.student.isNotBlank()) {
@@ -3737,21 +3761,26 @@ private fun StatsDialog(title: String, scores: List<Int>, onDismiss: () -> Unit)
     )
 }
 
-// A round ring that fills up over "millis": the time left to confirm.
+// A round ring that starts full and empties over "millis": the time left to confirm.
+// Driven by the frame clock, so it still moves when animations are turned off on the phone.
 @Composable
 private fun CountdownRing(color: Color, millis: Int, modifier: Modifier = Modifier) {
-    val progress = remember { androidx.compose.animation.core.Animatable(0f) }
+    var progress by remember { mutableStateOf(1f) }
     LaunchedEffect(Unit) {
-        progress.animateTo(1f, androidx.compose.animation.core.tween(millis, easing = androidx.compose.animation.core.LinearEasing))
+        val start = androidx.compose.runtime.withFrameMillis { it }
+        while (progress > 0f) {
+            val now = androidx.compose.runtime.withFrameMillis { it }
+            progress = (1f - (now - start).toFloat() / millis).coerceAtLeast(0f)
+        }
     }
     val size = with(LocalDensity.current) { LocalTextSize.current.sp.toDp() }
     Canvas(modifier = modifier.size(size)) {
-        val stroke = androidx.compose.ui.graphics.drawscope.Stroke(width = this.size.width * 0.16f)
+        val stroke = androidx.compose.ui.graphics.drawscope.Stroke(width = this.size.width * 0.08f)
         drawCircle(color.copy(alpha = 0.25f), radius = (this.size.width - stroke.width) / 2, style = stroke)
         drawArc(
             color = color,
             startAngle = -90f,
-            sweepAngle = 360f * progress.value,
+            sweepAngle = 360f * progress,
             useCenter = false,
             topLeft = androidx.compose.ui.geometry.Offset(stroke.width / 2, stroke.width / 2),
             size = androidx.compose.ui.geometry.Size(this.size.width - stroke.width, this.size.height - stroke.width),
