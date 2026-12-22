@@ -96,6 +96,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
@@ -837,13 +838,30 @@ private fun GradeSumScreen(
     // custom message bar (same place as the other bars above the keys); every new message restarts the timer
     var notice by remember { mutableStateOf<String?>(null) }
     var noticeId by remember { mutableIntStateOf(0) }
-    fun showNotice(msg: String) {
+    // typed = true: the message is typed out letter by letter (from the right), stays 500 ms, then fades away
+    var noticeTyped by remember { mutableStateOf(false) }
+    var noticeShown by remember { mutableIntStateOf(0) }
+    val noticeAlpha = remember { androidx.compose.animation.core.Animatable(1f) }
+    fun showNotice(msg: String, typed: Boolean = false) {
         notice = msg
+        noticeTyped = typed
         noticeId++
     }
     LaunchedEffect(noticeId) {
-        if (notice != null) {
-            delay(6000)
+        val msg = notice
+        if (msg != null) {
+            noticeAlpha.snapTo(1f)
+            if (noticeTyped) {
+                for (n in 0..msg.length) {
+                    noticeShown = n
+                    delay(50)
+                }
+                delay(500)
+                noticeAlpha.animateTo(0f, androidx.compose.animation.core.tween(300))
+            } else {
+                noticeShown = msg.length
+                delay(6000)
+            }
             notice = null
         }
     }
@@ -1286,7 +1304,7 @@ private fun GradeSumScreen(
                 Text(
                     text = "حافظه خالیه. جمع هر برگه رو با «افزودن به حافظه» ذخیره کن.",
                     color = Color.White,
-                    style = TextStyle(fontFamily = AppFont, fontSize = (LocalTextSize.current * 0.6f).sp, fontWeight = FontWeight.Bold)
+                    style = TextStyle(fontFamily = AppFont, fontSize = (LocalTextSize.current * 0.8f).sp, fontWeight = FontWeight.Bold)
                 )
             }
         }
@@ -1308,7 +1326,7 @@ private fun GradeSumScreen(
                 Text(
                     text = "ابتدا نمره‌ها را وارد کنید...",
                     color = Color.White,
-                    style = TextStyle(fontFamily = AppFont, fontSize = (LocalTextSize.current * 0.6f).sp, fontWeight = FontWeight.Bold)
+                    style = TextStyle(fontFamily = AppFont, fontSize = (LocalTextSize.current * 0.8f).sp, fontWeight = FontWeight.Bold)
                 )
             }
         }
@@ -1318,16 +1336,26 @@ private fun GradeSumScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .alpha(noticeAlpha.value)
                     .heightIn(min = 48.dp)
                     .background(Color(0xFF262626))
                     .padding(horizontal = 14.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = msg,
-                    color = Color.White,
-                    style = TextStyle(fontFamily = AppFont, fontSize = (LocalTextSize.current * 0.6f).sp, fontWeight = FontWeight.Bold)
-                )
+                val noticeStyle = TextStyle(fontFamily = AppFont, fontSize = (LocalTextSize.current * 0.8f).sp, fontWeight = FontWeight.Bold)
+                if (noticeTyped) {
+                    // the letters not typed yet are transparent, so the bar keeps its full size
+                    androidx.compose.material3.Text(
+                        text = buildAnnotatedString {
+                            append(msg)
+                            if (noticeShown < msg.length) addStyle(SpanStyle(color = Color.Transparent), noticeShown, msg.length)
+                        },
+                        color = Color.White,
+                        style = noticeStyle.copy(fontWeight = FontWeight.Normal)
+                    )
+                } else {
+                    Text(text = msg, color = Color.White, style = noticeStyle)
+                }
             }
         }
 
@@ -1345,7 +1373,7 @@ private fun GradeSumScreen(
                 Text(
                     text = "همه\u0654 نمره‌ها پاک شد",
                     color = Color.White,
-                    style = TextStyle(fontFamily = AppFont, fontSize = (LocalTextSize.current * 0.6f).sp, fontWeight = FontWeight.Bold)
+                    style = TextStyle(fontFamily = AppFont, fontSize = (LocalTextSize.current * 0.8f).sp, fontWeight = FontWeight.Bold)
                 )
                 TextButton(onClick = {
                     buzzer.tap()
@@ -1376,7 +1404,7 @@ private fun GradeSumScreen(
                 Text(
                     text = u.label,
                     color = Color.White,
-                    style = TextStyle(fontFamily = AppFont, fontSize = (LocalTextSize.current * 0.6f).sp, fontWeight = FontWeight.Bold)
+                    style = TextStyle(fontFamily = AppFont, fontSize = (LocalTextSize.current * 0.8f).sp, fontWeight = FontWeight.Bold)
                 )
                 TextButton(onClick = {
                     buzzer.tap()
@@ -1548,7 +1576,7 @@ private fun GradeSumScreen(
                     cameraHint = true
                 } else if (listOf(school, cls, exam).count { it.isNotBlank() } in 1..2) {
                     // school, class and exam go together: one or two of them alone cannot be saved
-                    showNotice("نام مدرسه، کلاس و آزمون باید هر سه وارد شوند...")
+                    showNotice("نام مدرسه، کلاس و آزمون باید هر سه وارد شوند...", typed = true)
                 } else if (sheet.photos.isNotEmpty() && sheet.student.isBlank()) {
                     // a paper with a picture needs a name, so it can be found later
                     update { it.copy(student = "") }
