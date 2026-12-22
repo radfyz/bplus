@@ -274,20 +274,15 @@ private fun Text(
     maxLines: Int = Int.MAX_VALUE,
     onTextLayout: (TextLayoutResult) -> Unit = {},
     style: TextStyle = LocalTextStyle.current,
-    numbersInTextFont: Boolean = false, // true: digits too use the Text font (the app version in the menu)
-    hiddenPrefix: Int = 0 // the first letters are drawn transparent (they still take their space)
+    numbersInTextFont: Boolean = false // true: digits too use the Text font (the app version in the menu)
 ) {
-    val shownText = if (numbersInTextFont) {
-        buildAnnotatedString {
-            append(text)
-            addStyle(SpanStyle(fontFamily = LetterFont, fontWeight = FontWeight.Normal), 0, text.length)
-        }
-    } else withNumberFont(text)
     androidx.compose.material3.Text(
-        text = if (hiddenPrefix > 0) buildAnnotatedString {
-            append(shownText)
-            addStyle(SpanStyle(color = Color.Transparent), 0, hiddenPrefix.coerceAtMost(text.length))
-        } else shownText,
+        text = if (numbersInTextFont) {
+            buildAnnotatedString {
+                append(text)
+                addStyle(SpanStyle(fontFamily = LetterFont, fontWeight = FontWeight.Normal), 0, text.length)
+            }
+        } else withNumberFont(text),
         modifier = modifier,
         color = color,
         textAlign = textAlign ?: if (LocalInDialog.current) TextAlign.Right else null,
@@ -749,8 +744,8 @@ private class Buzzer(context: Context) {
         }
     }
 
-    fun tap() = buzz(when (level) { 0 -> 12L; 2 -> 50L; else -> 25L })
-    fun strong() = buzz(when (level) { 0 -> 25L; 2 -> 100L; else -> 50L })
+    fun tap() = buzz(when (level) { 0 -> 14L; 2 -> 50L; else -> 30L })
+    fun strong() = buzz(when (level) { 0 -> 30L; 2 -> 100L; else -> 60L })
 }
 
 class MainActivity : ComponentActivity() {
@@ -3102,10 +3097,8 @@ private fun MemoryDialog(
     val textMeasurer = rememberTextMeasurer()
 
     // every exam: the name line "school/ class/ exam" and, under it, "(count)" followed by "(date)" if it has one
-    // the "✓ " in front is always part of the line (transparent when the exam is not the shown one),
-    // so tapping a name never moves it
-    fun groupTitle(g: Pair<String, String>, mark: Boolean = true): String =
-        "✓ " + groupLabel(g, school)
+    fun groupTitle(g: Pair<String, String>, mark: Boolean): String =
+        (if (mark) "✓ " else "") + groupLabel(g, school)
 
     fun groupInfo(g: Pair<String, String>): String {
         val n = shown.count { it.value.cls == g.first && it.value.exam == g.second }
@@ -3189,8 +3182,7 @@ private fun MemoryDialog(
                                         ) {
                                             Row(verticalAlignment = Alignment.CenterVertically) {
                                                 Text(
-                                                    text = groupTitle(g),
-                                                    hiddenPrefix = if (g == sel) 0 else 2,
+                                                    text = groupTitle(g, g == sel),
                                                     color = AccentBlue,
                                                     style = body,
                                                     maxLines = 1,
@@ -3362,21 +3354,22 @@ private fun MemoryDialog(
                                         }
                                     }
                                 }
-                                if (listOnly) DialogTextButton(onClick = {
-                                    if (confirmDelete) {
-                                        onDeleteGroup(sel)
-                                        confirmDelete = false
-                                    } else {
-                                        confirmDelete = true
-                                    }
-                                }) {
-                                    Text(
-                                        text = if (confirmDelete) "مطمئنی؟ دوباره بزن" else "حذف کل این آزمون",
-                                        color = accent,
-                                        style = body
-                                    )
-                                }
+                            }
 
+                            // fixed (does not scroll): always visible under the list
+                            if (listOnly) DialogTextButton(onClick = {
+                                if (confirmDelete) {
+                                    onDeleteGroup(sel)
+                                    confirmDelete = false
+                                } else {
+                                    confirmDelete = true
+                                }
+                            }) {
+                                Text(
+                                    text = if (confirmDelete) "مطمئنی؟ دوباره بزن" else "حذف کل این آزمون",
+                                    color = accent,
+                                    style = body
+                                )
                             }
 
                             // fixed (does not scroll): the average and the bar chart
