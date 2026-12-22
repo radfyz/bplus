@@ -3272,20 +3272,34 @@ private fun MemoryDialog(
                                                     )
                                                 }
                                             }
-                                            DialogTextButton(onClick = { editIdx = iv.index }) { Text("ویرایش", style = body) }
-                                            DialogTextButton(onClick = {
-                                                openIdx = null
-                                                redEntry = null
-                                                onDelete(iv.index)
-                                            }) {
-                                                // Vazir draws "حذف" about 0.165 em higher than "ویرایش", so it is moved down to sit on the same line
-                                                val ts = LocalTextSize.current
-                                                Text(
-                                                    text = "حذف",
-                                                    style = body,
-                                                    modifier = Modifier.offset { IntOffset(0, (ts.sp.toPx() * 0.165f).roundToInt()) }
-                                                )
-                                            }
+                                            // same spacing as "edit" and "delete" of the exams above, so the words line up in columns
+                                            Text(
+                                                text = "ویرایش",
+                                                color = MaterialTheme.colorScheme.primary,
+                                                style = body,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                modifier = Modifier
+                                                    .clickableNoRipple { editIdx = iv.index }
+                                                    .padding(end = 8.dp, top = 8.dp, bottom = 8.dp)
+                                            )
+                                            // Vazir draws "حذف" about 0.165 em higher than "ویرایش", so it is moved down to sit on the same line
+                                            val ts = LocalTextSize.current
+                                            Text(
+                                                text = "حذف",
+                                                color = MaterialTheme.colorScheme.primary,
+                                                style = body,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                modifier = Modifier
+                                                    .offset { IntOffset(0, (ts.sp.toPx() * 0.165f).roundToInt()) }
+                                                    .clickableNoRipple {
+                                                        openIdx = null
+                                                        redEntry = null
+                                                        onDelete(iv.index)
+                                                    }
+                                                    .padding(end = 8.dp, top = 8.dp, bottom = 8.dp)
+                                            )
                                         }
                                         if (openIdx == iv.index) {
                                             // the student's name sits between the score and its typed scores
