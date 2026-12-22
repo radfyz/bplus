@@ -3202,6 +3202,9 @@ private fun MemoryDialog(
                             Column(
                                 modifier = Modifier
                                     .weight(1f, fill = false)
+                                    // the list part is never smaller than this, so one score (or a few) has room for its
+                                    // breakdown without the window growing; it keeps this height while a score is open
+                                    .then(if (listOnly) Modifier.heightIn(min = (LocalConfiguration.current.screenHeightDp * 0.34f).dp) else Modifier)
                                     .then(
                                         if (listOnly && openIdx != null && listBaseH > 0)
                                             Modifier.height(with(LocalDensity.current) { listBaseH.toDp() })
