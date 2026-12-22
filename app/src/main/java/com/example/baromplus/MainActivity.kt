@@ -865,12 +865,6 @@ private fun GradeSumScreen(
             notice = null
         }
     }
-    // while the "all three names" message is typed, the empty name buttons are drawn in the accent text color
-    // (the color of "بازگردانی"); it fades back together with the message
-    fun emptyNameColor(value: String): Color =
-        if (notice != null && noticeTyped && value.isBlank())
-            androidx.compose.ui.graphics.lerp(Ink, AccentSoft, noticeAlpha.value)
-        else Ink
     // camera tapped with no student name: the name box's hint turns white and is typed out (0 = normal; each tap restarts it)
     var nameWarn by remember { mutableIntStateOf(0) }
     // the white hint is typed out letter by letter (typewriter, starting from the right) on every such tap
@@ -926,6 +920,15 @@ private fun GradeSumScreen(
         )
     }
     var editField by remember { mutableStateOf<Int?>(null) } // 0 school, 1 class, 2 exam
+    // The empty name buttons get the warning color (the color of "بازگردانی") from the moment the
+    // "all three names" message starts typing. It stays until the first letter is typed in that button's
+    // dialog (then the normal color), and comes back if the dialog is cancelled with the name still empty.
+    var namesWarn by remember { mutableStateOf(false) }
+    var typingFilled by remember { mutableStateOf(false) }
+    val filledNames = listOf(school, cls, exam).count { it.isNotBlank() }
+    LaunchedEffect(filledNames) { if (filledNames !in 1..2) namesWarn = false }
+    fun nameFill(field: Int, value: String): Color =
+        if (namesWarn && value.isBlank() && !(editField == field && typingFilled)) AccentSoft else ButtonFill
     var showMemory by remember { mutableStateOf(false) }
     // last thing deleted from the memory, kept for a few seconds so it can be restored
     var memUndo by remember { mutableStateOf<MemUndo?>(null) }
@@ -1216,7 +1219,7 @@ private fun GradeSumScreen(
                         .padding(start = 5.dp, end = 5.dp, top = 6.dp),
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    PillButton(text = school.ifBlank { "نام مدرسه" }, modifier = Modifier.width(keyW * 3 + 10.dp), textColor = emptyNameColor(school)) { editField = 0 }
+                    PillButton(text = school.ifBlank { "نام مدرسه" }, modifier = Modifier.width(keyW * 3 + 10.dp), background = nameFill(0, school)) { editField = 0 }
                     AppMenuButton(width = keyW, onHelp = { showHelp = true }, onSettings = { showSettings = true })
                 }
 
@@ -1229,8 +1232,8 @@ private fun GradeSumScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    PillButton(text = cls.ifBlank { "نام کلاس" }, modifier = Modifier.weight(1f), textColor = emptyNameColor(cls)) { editField = 1 }
-                    PillButton(text = exam.ifBlank { "نام آزمون" }, modifier = Modifier.weight(1f), textColor = emptyNameColor(exam)) { editField = 2 }
+                    PillButton(text = cls.ifBlank { "نام کلاس" }, modifier = Modifier.weight(1f), background = nameFill(1, cls)) { editField = 1 }
+                    PillButton(text = exam.ifBlank { "نام آزمون" }, modifier = Modifier.weight(1f), background = nameFill(2, exam)) { editField = 2 }
                     Box(
                         modifier = Modifier
                             .width(keyW)
@@ -1585,6 +1588,7 @@ private fun GradeSumScreen(
                     cameraHint = true
                 } else if (listOf(school, cls, exam).count { it.isNotBlank() } in 1..2) {
                     // school, class and exam go together: one or two of them alone cannot be saved
+                    namesWarn = true
                     showNotice("نام مدرسه، کلاس و آزمون باید هر سه وارد شوند...", typed = true)
                 } else if (sheet.photos.isNotEmpty() && sheet.student.isBlank()) {
                     // a paper with a picture needs a name, so it can be found later
@@ -1727,6 +1731,7 @@ private fun GradeSumScreen(
                 1 -> "نام کلاس را وارد کنید..."
                 else -> "نام آزمون را وارد کنید..."
             },
+            onTextChange = { typingFilled = it.isNotBlank() },
             onDismiss = { editField = null },
             onConfirm = { v ->
                 // a name that was typed and confirmed (or picked) is always kept in the saved list
@@ -2192,7 +2197,6 @@ private fun PillButton(
     modifier: Modifier = Modifier,
     background: Color = ButtonFill,
     outline: Color? = null,
-    textColor: Color = Ink,
     onClick: () -> Unit
 ) {
     val shape = ButtonShape
@@ -2207,7 +2211,7 @@ private fun PillButton(
     ) {
         Text(
             text = text,
-            color = textColor,
+            color = Ink,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             style = TextStyle(fontFamily = AppFont, fontSize = LocalTextSize.current.sp, fontWeight = FontWeight.Bold)
@@ -2577,10 +2581,12 @@ private fun NameDialog(
     onDate: ((String, String) -> Unit)? = null,
     savedExtra: (String) -> String = { "" },
     searchable: Boolean = false,
+    onTextChange: (String) -> Unit = {},
     onDismiss: () -> Unit,
     onConfirm: (String) -> Unit
 ) {
     var text by remember { mutableStateOf(initial) }
+    LaunchedEffect(text) { onTextChange(text) }
     // the saved list is filtered only by what is typed now, not by the name already in the box
     var typed by remember { mutableStateOf(false) }
     val shownSaved = if (searchable && typed && text.isNotBlank())
