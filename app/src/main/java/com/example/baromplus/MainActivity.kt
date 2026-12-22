@@ -151,6 +151,7 @@ private val AccentPink = Color(0xFFD946A0)    // outline of the "add to memory" 
 private val AccentGreen = Color(0xFF34D399)   // outline of the "average" button
 private val AccentBlue = Color(0xFF60A5FA)    // exam names in the memory page
 private val AccentSoft = Color(0xFFF08CC8)    // accent text
+private val WarnFill = Color(0xFFA63F7A)      // warning fill of the empty school / class / exam buttons (dark pink)
 private val ClearText = Color(0xFFFF8A9B)     // "new sheet" text
 private val BarGray = Color(0xFF5A5A5A)       // chart bars
 private val SumTextDark = Color(0xFFF5F5F5)
@@ -920,7 +921,7 @@ private fun GradeSumScreen(
         )
     }
     var editField by remember { mutableStateOf<Int?>(null) } // 0 school, 1 class, 2 exam
-    // The empty name buttons get the warning color (the color of "بازگردانی") from the moment the
+    // The empty name buttons get the warning color (a dark pink) from the moment the
     // "all three names" message starts typing. It stays until the first letter is typed in that button's
     // dialog (then the normal color), and comes back if the dialog is cancelled with the name still empty.
     var namesWarn by remember { mutableStateOf(false) }
@@ -928,7 +929,7 @@ private fun GradeSumScreen(
     val filledNames = listOf(school, cls, exam).count { it.isNotBlank() }
     LaunchedEffect(filledNames) { if (filledNames !in 1..2) namesWarn = false }
     fun nameFill(field: Int, value: String): Color =
-        if (namesWarn && value.isBlank() && !(editField == field && typingFilled)) AccentSoft else ButtonFill
+        if (namesWarn && value.isBlank() && !(editField == field && typingFilled)) WarnFill else ButtonFill
     var showMemory by remember { mutableStateOf(false) }
     // last thing deleted from the memory, kept for a few seconds so it can be restored
     var memUndo by remember { mutableStateOf<MemUndo?>(null) }
@@ -3237,6 +3238,13 @@ private fun MemoryDialog(
                                                 )
                                                 // tapped name: edit and delete, in front of it (an exam without a name can only be deleted)
                                                 if (menuGroup == g) {
+                                                    // while the edit box is open, "ویرایش" fades out (it keeps its space, so nothing moves)
+                                                    val editing = editGroup == g
+                                                    val editAlpha by androidx.compose.animation.core.animateFloatAsState(
+                                                        targetValue = if (editing) 0f else 1f,
+                                                        animationSpec = androidx.compose.animation.core.tween(250),
+                                                        label = "editFade"
+                                                    )
                                                     if (g.second.isNotBlank()) Text(
                                                         text = "ویرایش",
                                                         color = MaterialTheme.colorScheme.primary,
@@ -3244,7 +3252,8 @@ private fun MemoryDialog(
                                                         maxLines = 1,
                                                         softWrap = false,
                                                         modifier = Modifier
-                                                            .clickableNoRipple { editGroup = g; delGroup = null }
+                                                            .alpha(editAlpha)
+                                                            .clickableNoRipple { if (!editing) { editGroup = g; delGroup = null } }
                                                             .padding(end = 8.dp)
                                                     )
                                                     // Vazir draws "حذف" about 0.165 em higher than "ویرایش": moved down to the same line
