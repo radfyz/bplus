@@ -151,7 +151,7 @@ private val AccentPink = Color(0xFFD946A0)    // outline of the "add to memory" 
 private val AccentGreen = Color(0xFF34D399)   // outline of the "average" button
 private val AccentBlue = Color(0xFF60A5FA)    // exam names in the memory page
 private val AccentSoft = Color(0xFFF08CC8)    // accent text
-private val WarnFill = Color(0xFFA63F7A)      // warning fill of the empty school / class / exam buttons (dark pink)
+private val WarnFill = Color(0xFF7A2A58)      // warning fill of the empty school / class / exam buttons (darker pink)
 private val ClearText = Color(0xFFFF8A9B)     // "new sheet" text
 private val BarGray = Color(0xFF5A5A5A)       // chart bars
 private val SumTextDark = Color(0xFFF5F5F5)
@@ -1590,7 +1590,10 @@ private fun GradeSumScreen(
                 } else if (listOf(school, cls, exam).count { it.isNotBlank() } in 1..2) {
                     // school, class and exam go together: one or two of them alone cannot be saved
                     namesWarn = true
-                    showNotice("نام مدرسه، کلاس و آزمون باید هر سه وارد شوند...", typed = true)
+                    // only the names that are still empty are mentioned
+                    val missing = listOf("نام مدرسه" to school, "نام کلاس" to cls, "نام آزمون" to exam)
+                        .filter { it.second.isBlank() }.map { it.first }
+                    showNotice("هنوز ${missing.joinToString(" و ")} وارد نشده...", typed = true)
                 } else if (sheet.photos.isNotEmpty() && sheet.student.isBlank()) {
                     // a paper with a picture needs a name, so it can be found later
                     update { it.copy(student = "") }
