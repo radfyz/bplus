@@ -3272,6 +3272,8 @@ private fun MemoryDialog(
     var listBaseH by remember { mutableIntStateOf(0) }
     // the pictures of a paper (opened with its eye)
     var viewIdx by remember { mutableStateOf<Int?>(null) }
+    // the exam whose statistics are open (opened with "آمار" next to its name)
+    var statsGroup by remember { mutableStateOf<Pair<String, String>?>(null) }
     // a typed score that was long-pressed: (paper index, score index). It turns red, then is deleted.
     var redEntry by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     LaunchedEffect(redEntry) {
@@ -3311,7 +3313,7 @@ private fun MemoryDialog(
                 val availPx = with(LocalDensity.current) { maxWidth.toPx() }
                 val probe = TextStyle(fontFamily = AppFont, fontSize = baseSize.sp, fontWeight = FontWeight.Normal)
                 val widest = allGroups.maxOfOrNull { g ->
-                    listOf(groupTitle(g, true), groupInfo(g)).maxOf { line ->
+                    listOf(groupTitle(g, true) + "  آمار", groupInfo(g)).maxOf { line ->
                         textMeasurer.measure(
                             text = withNumberFont(line),
                             style = probe,
@@ -3418,6 +3420,16 @@ private fun MemoryDialog(
                                                     overflow = TextOverflow.Ellipsis,
                                                     modifier = Modifier.weight(1f)
                                                 )
+                                                Text(
+                                                    text = "آمار",
+                                                    color = AccentSoft,
+                                                    style = body,
+                                                    maxLines = 1,
+                                                    softWrap = false,
+                                                    modifier = Modifier
+                                                        .clickableNoRipple { statsGroup = g; confirmDelete = false; delGroup = null }
+                                                        .padding(start = 8.dp, end = 8.dp)
+                                                )
                                                 // tapped name: edit and delete, in front of it (an exam without a name can only be deleted)
                                                 if (menuGroup == g) {
                                                     // while the edit box is open, "ویرایش" fades out (it keeps its space, so nothing moves)
@@ -3512,7 +3524,7 @@ private fun MemoryDialog(
                                                 verticalAlignment = Alignment.CenterVertically
                                             ) {
                                                 Text(
-                                                    text = "${(k + 1).toString().toFa()}) ${fmtTotal(iv.value.score)}" +
+                                                    text = "${(k + 1).toString().toFa()}. ${fmtTotal(iv.value.score)}" +
                                                         // how many scores were added up (nothing for papers saved before this was stored)
                                                         if (iv.value.entries.isEmpty()) "" else " (${iv.value.entries.size.toString().toFa()} مورد)",
                                                     style = body,
@@ -3668,6 +3680,13 @@ private fun MemoryDialog(
         }
     }
 
+    statsGroup?.let { g ->
+        val examScores = shown.filter { it.value.cls == g.first && it.value.exam == g.second }.map { it.value.score }
+        if (examScores.isNotEmpty()) {
+            StatsDialog(title = groupLabel(g, school), scores = examScores, onDismiss = { statsGroup = null })
+        }
+    }
+
     viewIdx?.let { idx ->
         val shownPhotos = memory.getOrNull(idx)?.photos
         if (shownPhotos != null) {
@@ -3679,6 +3698,44 @@ private fun MemoryDialog(
             )
         }
     }
+}
+
+// Statistics of one exam. Pass mark: 10 (scores are hundredths).
+@Composable
+private fun StatsDialog(title: String, scores: List<Int>, onDismiss: () -> Unit) {
+    val body = TextStyle(fontFamily = AppFont, fontSize = LocalTextSize.current.sp, fontWeight = FontWeight.Bold)
+    val passed = scores.count { it >= 1000 }
+
+    AppDialog(
+        modifier = Modifier.fillMaxWidth(0.94f),
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+        onDismissRequest = onDismiss,
+        title = null,
+        text = {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(title, color = AccentBlue, style = body)
+                    Text("تعداد برگه‌ها: ${scores.size.toString().toFa()}", style = body)
+                    Text("میانگین: ${fmtAvg(scores.sum(), scores.size)}", color = AccentSoft, style = body)
+                    Text("بالاترین: ${fmtTotal(scores.maxOf { it })}", style = body)
+                    Text("پایین‌ترین: ${fmtTotal(scores.minOf { it })}", style = body)
+                    Text("قبول: ${passed.toString().toFa()}", style = body)
+                    Text("مردود: ${(scores.size - passed).toString().toFa()}", style = body)
+                    BarChart(scores = scores, avg = scores.sum().toDouble() / scores.size, lineColor = OverRedDark)
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                    horizontalArrangement = Arrangement.Start
+                ) {
+                    DialogTextButton(onClick = onDismiss) { Text("بستن", style = body) }
+                }
+            }
+        },
+        confirmButton = {}
+    )
 }
 
 // A grey pill with a curved arrow: left = undo, right (mirrored) = redo.
