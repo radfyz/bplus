@@ -442,7 +442,7 @@ private data class MemUndo(
 )
 
 // One step of the memory window's undo / redo. "after" is set only for a score removed from inside a paper.
-private class MemStep(val undo: () -> Unit, val redo: () -> Unit, val group: Pair<String, String>, val after: Mem? = null)
+private class MemStep(val undo: () -> Unit, val redo: () -> Unit, val group: Pair<String, String>, val after: Mem? = null, val redoGroup: Pair<String, String> = group)
 
 // "school/ class/ exam" in one line (a space after every slash); empty names are left out
 private fun groupLabel(g: Pair<String, String>, school: String = ""): String =
@@ -1873,6 +1873,15 @@ private fun GradeSumScreen(
                 // an exam of the memory page: new name (blank = keep it) and/or new date
                 val old = k.second
                 val target = newName.ifBlank { old }
+                // what was there before, so the edit can be undone
+                val oldKey = Triple(school, k.first, old)
+                val newKey = Triple(school, k.first, target)
+                val renamed = memory.indices.filter { memory[it].school == school && memory[it].cls == k.first && memory[it].exam == old }
+                val examsBefore = exams.toList()
+                val oldDate = examDates[oldKey]
+                val targetDate = examDates[newKey]
+                val examBefore = exam
+                val editingBefore = editing
                 if (target != old) {
                     for (i in memory.indices) {
                         if (memory[i].school == school && memory[i].cls == k.first && memory[i].exam == old) {
@@ -1893,6 +1902,16 @@ private fun GradeSumScreen(
                     val dk = Triple(school, k.first, target)
                     if (newDate.isBlank()) examDates.remove(dk) else examDates[dk] = newDate
                 }
+                val undo: () -> Unit = {
+                    renamed.forEach { i -> if (i < memory.size) memory[i] = memory[i].copy(exam = old) }
+                    exams.clear(); exams.addAll(examsBefore)
+                    if (targetDate == null) examDates.remove(newKey) else examDates[newKey] = targetDate
+                    if (oldDate == null) examDates.remove(oldKey) else examDates[oldKey] = oldDate
+                    exam = examBefore
+                    editing = editingBefore
+                }
+                // nothing really changed: no step to undo
+                if (target == old && examDates[oldKey] == oldDate) null else undo
             },
             onDismiss = { showMemory = false }
         )
@@ -2662,12 +2681,12 @@ private fun NameDialog(
                         fieldModifier = Modifier.onFocusChanged { focused = it.isFocused }
                     )
                 } else {
-                    OutlinedTextField(
+                    EditBox(
                         value = text,
                         onValueChange = onText,
                         singleLine = true,
                         textStyle = body.copy(fontFamily = AppFont, fontWeight = FontWeight.Light),
-                        modifier = Modifier.onFocusChanged { focused = it.isFocused },
+                        modifier = Modifier.width(280.dp).onFocusChanged { focused = it.isFocused },
                         placeholder = hintContent
                     )
                 }
@@ -2838,6 +2857,47 @@ private fun SearchBox(
     )
 }
 
+// The edit box of the windows: the same height and outline as the search box.
+@Composable
+private fun EditBox(
+    value: String,
+    onValueChange: (String) -> Unit,
+    textStyle: TextStyle,
+    modifier: Modifier = Modifier,
+    singleLine: Boolean = true,
+    isError: Boolean = false,
+    keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
+    placeholder: (@Composable () -> Unit)? = null
+) {
+    var active by remember { mutableStateOf(false) }
+    val colors = MaterialTheme.colorScheme
+    BasicTextField(
+        value = value,
+        onValueChange = onValueChange,
+        singleLine = singleLine,
+        textStyle = textStyle.copy(color = colors.onSurface),
+        keyboardOptions = keyboardOptions,
+        cursorBrush = SolidColor(colors.primary),
+        modifier = modifier.onFocusChanged { active = it.isFocused },
+        decorationBox = { inner ->
+            Box(
+                modifier = Modifier
+                    .heightIn(min = 45.dp)
+                    .border(
+                        width = if (active) 2.dp else 1.dp,
+                        color = if (isError) colors.error else if (active) colors.primary else colors.outline,
+                        shape = androidx.compose.foundation.shape.RoundedCornerShape(4.dp)
+                    )
+                    .padding(horizontal = 12.dp),
+                contentAlignment = Alignment.CenterStart
+            ) {
+                if (value.isEmpty()) placeholder?.invoke()
+                inner()
+            }
+        }
+    )
+}
+
 @Composable
 private fun SearchIcon(color: Color, modifier: Modifier = Modifier) {
     Canvas(modifier = modifier) {
@@ -2880,7 +2940,7 @@ private fun ExamInlineEditor(
         modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        OutlinedTextField(
+        EditBox(
             value = text,
             onValueChange = { text = it.take(20) },
             singleLine = true,
@@ -3068,9 +3128,10 @@ private fun KeyDialog(
         title = { Text("مقدار دکمه", style = body) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(
+                EditBox(
                     value = text,
                     onValueChange = { text = it; error = false },
+                    modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
                     isError = error,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
@@ -3118,7 +3179,7 @@ private fun MemoryDialog(
     onEditInMain: (Int) -> Unit,
     onPhotosChange: (Int, (List<String>) -> List<String>) -> Unit,
     onDeleteGroup: (Pair<String, String>) -> MemUndo,
-    onRenameGroup: (Pair<String, String>, String, String?) -> Unit,
+    onRenameGroup: (Pair<String, String>, String, String?) -> (() -> Unit)?,
     onDismiss: () -> Unit
 ) {
     val baseSize = LocalTextSize.current
@@ -3258,9 +3319,9 @@ private fun MemoryDialog(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 if (undoStack.isNotEmpty() || redoStack.isNotEmpty()) {
-                                    fun apply(step: MemStep, action: () -> Unit) {
+                                    fun apply(step: MemStep, action: () -> Unit, show: Pair<String, String>) {
                                         action()
-                                        picked = step.group
+                                        picked = show
                                         menuGroup = null
                                         editGroup = null
                                         delGroup = null
@@ -3270,12 +3331,12 @@ private fun MemoryDialog(
                                     }
                                     HistoryButton(redo = false, enabled = undoStack.isNotEmpty()) {
                                         val step = undoStack.removeAt(undoStack.lastIndex)
-                                        apply(step, step.undo)
+                                        apply(step, step.undo, step.group)
                                         redoStack.add(step)
                                     }
                                     HistoryButton(redo = true, enabled = redoStack.isNotEmpty()) {
                                         val step = redoStack.removeAt(redoStack.lastIndex)
-                                        apply(step, step.redo)
+                                        apply(step, step.redo, step.redoGroup)
                                         undoStack.add(step)
                                     }
                                 }
@@ -3392,8 +3453,13 @@ private fun MemoryDialog(
                                                         // an exam without a name: a date needs a name to belong to
                                                         if (newDate != null) appToast(context, "ابتدا نام آزمون را وارد کنید...") else editGroup = null
                                                     } else {
-                                                        forgetScoreSteps { it.cls == g.first && it.exam == g.second }
-                                                        onRenameGroup(g, name, newDate)
+                                                        val undoEdit = onRenameGroup(g, name, newDate)
+                                                        if (undoEdit != null) record(MemStep(
+                                                            undo = undoEdit,
+                                                            redo = { onRenameGroup(g, name, newDate) },
+                                                            group = g,
+                                                            redoGroup = g.first to name.ifBlank { g.second }
+                                                        ))
                                                         if (name.isNotBlank()) picked = g.first to name
                                                         editGroup = null
                                                         menuGroup = null
@@ -3627,9 +3693,10 @@ private fun ScoreDialog(initial: Int, onDismiss: () -> Unit, onConfirm: (Int) ->
         title = { Text("ویرایش نمره", style = body) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
+                EditBox(
                     value = text,
                     onValueChange = { text = it; error = false },
+                    modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
                     isError = error,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
