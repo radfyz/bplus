@@ -330,6 +330,32 @@ private fun DialogTextButton(
     }
 }
 
+// Frosted glass: blurs what is behind the window (Android 12+). Returns false where blur is not available.
+@Composable
+private fun rememberBlurAvailable(): Boolean {
+    val context = LocalContext.current
+    return remember {
+        android.os.Build.VERSION.SDK_INT >= 31 &&
+            (context.getSystemService(Context.WINDOW_SERVICE) as android.view.WindowManager).isCrossWindowBlurEnabled
+    }
+}
+
+// Must be called from inside a dialog, so that "parent" is the dialog's own window.
+@Composable
+private fun BlurBehindDialog() {
+    val view = androidx.compose.ui.platform.LocalView.current
+    val radius = with(LocalDensity.current) { 24.dp.roundToPx() }
+    androidx.compose.runtime.SideEffect {
+        if (android.os.Build.VERSION.SDK_INT >= 31) {
+            (view.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window?.let { w ->
+                w.addFlags(android.view.WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+                w.attributes = w.attributes.also { it.blurBehindRadius = radius }
+                w.setDimAmount(0.25f)
+            }
+        }
+    }
+}
+
 @Composable
 private fun AppDialog(
     onDismissRequest: () -> Unit,
@@ -349,18 +375,23 @@ private fun AppDialog(
             LocalInDialog provides true
         ) { content() }
     }
+    // see-through when the background can be blurred; nearly solid otherwise, so the text stays readable
+    val glassAlpha = if (rememberBlurAvailable()) 0.72f else 0.92f
     AlertDialog(
+        containerColor = androidx.compose.material3.AlertDialogDefaults.containerColor.copy(alpha = glassAlpha),
         onDismissRequest = onDismissRequest,
         // both buttons in one full-width row, starting from the right (the start side in RTL)
         confirmButton = {
             slot {
+                BlurBehindDialog()
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Start) {
                     dismissButton?.invoke()
                     confirmButton()
                 }
             }
         },
-        modifier = modifier,
+        // a thin light edge, like glass
+        modifier = modifier.border(1.dp, Color.White.copy(alpha = 0.14f), androidx.compose.foundation.shape.RoundedCornerShape(28.dp)),
         title = title?.let { t -> { slot(t) } },
         text = text?.let { t -> { slot(t) } },
         properties = properties
