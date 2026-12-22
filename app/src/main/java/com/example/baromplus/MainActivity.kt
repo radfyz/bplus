@@ -49,6 +49,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.launch
 import androidx.compose.material3.DropdownMenu
@@ -273,15 +274,20 @@ private fun Text(
     maxLines: Int = Int.MAX_VALUE,
     onTextLayout: (TextLayoutResult) -> Unit = {},
     style: TextStyle = LocalTextStyle.current,
-    numbersInTextFont: Boolean = false // true: digits too use the Text font (the app version in the menu)
+    numbersInTextFont: Boolean = false, // true: digits too use the Text font (the app version in the menu)
+    hiddenPrefix: Int = 0 // the first letters are drawn transparent (they still take their space)
 ) {
+    val shownText = if (numbersInTextFont) {
+        buildAnnotatedString {
+            append(text)
+            addStyle(SpanStyle(fontFamily = LetterFont, fontWeight = FontWeight.Normal), 0, text.length)
+        }
+    } else withNumberFont(text)
     androidx.compose.material3.Text(
-        text = if (numbersInTextFont) {
-            buildAnnotatedString {
-                append(text)
-                addStyle(SpanStyle(fontFamily = LetterFont, fontWeight = FontWeight.Normal), 0, text.length)
-            }
-        } else withNumberFont(text),
+        text = if (hiddenPrefix > 0) buildAnnotatedString {
+            append(shownText)
+            addStyle(SpanStyle(color = Color.Transparent), 0, hiddenPrefix.coerceAtMost(text.length))
+        } else shownText,
         modifier = modifier,
         color = color,
         textAlign = textAlign ?: if (LocalInDialog.current) TextAlign.Right else null,
@@ -3059,6 +3065,13 @@ private fun MemoryDialog(
         else allGroups.filter { searchKey(groupLabel(it)).contains(searchKey(query)) }
     var picked by remember { mutableStateOf<Pair<String, String>?>(if (curKey in groups) curKey else groups.lastOrNull()) }
     var confirmDelete by remember { mutableStateOf(false) }
+    // "مطمئنی؟ دوباره بزن" stays for 3 seconds, then "حذف کل این آزمون" comes back
+    LaunchedEffect(confirmDelete) {
+        if (confirmDelete) {
+            delay(3000)
+            confirmDelete = false
+        }
+    }
     // exam name tapped: its options (edit / delete) show next to it; the edit box opens under it
     var menuGroup by remember { mutableStateOf<Pair<String, String>?>(null) }
     var editGroup by remember { mutableStateOf<Pair<String, String>?>(null) }
@@ -3066,6 +3079,8 @@ private fun MemoryDialog(
     var editIdx by remember { mutableStateOf<Int?>(null) }
     // the paper whose typed scores are open under it
     var openIdx by remember { mutableStateOf<Int?>(null) }
+    // height of the scrolling part while no paper is open: with a paper open it keeps this height (the rest scrolls)
+    var listBaseH by remember { mutableIntStateOf(0) }
     // the pictures of a paper (opened with its eye)
     var viewIdx by remember { mutableStateOf<Int?>(null) }
     // a typed score that was long-pressed: (paper index, score index). It turns red, then is deleted.
@@ -3087,8 +3102,10 @@ private fun MemoryDialog(
     val textMeasurer = rememberTextMeasurer()
 
     // every exam: the name line "school/ class/ exam" and, under it, "(count)" followed by "(date)" if it has one
-    fun groupTitle(g: Pair<String, String>, mark: Boolean): String =
-        (if (mark) "✓ " else "") + groupLabel(g, school)
+    // the "✓ " in front is always part of the line (transparent when the exam is not the shown one),
+    // so tapping a name never moves it
+    fun groupTitle(g: Pair<String, String>, mark: Boolean = true): String =
+        "✓ " + groupLabel(g, school)
 
     fun groupInfo(g: Pair<String, String>): String {
         val n = shown.count { it.value.cls == g.first && it.value.exam == g.second }
@@ -3145,6 +3162,12 @@ private fun MemoryDialog(
                             Column(
                                 modifier = Modifier
                                     .weight(1f, fill = false)
+                                    .then(
+                                        if (listOnly && openIdx != null && listBaseH > 0)
+                                            Modifier.height(with(LocalDensity.current) { listBaseH.toDp() })
+                                        else Modifier
+                                    )
+                                    .onSizeChanged { if (openIdx == null) listBaseH = it.height }
                                     .verticalScroll(rememberScrollState()),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
@@ -3166,7 +3189,8 @@ private fun MemoryDialog(
                                         ) {
                                             Row(verticalAlignment = Alignment.CenterVertically) {
                                                 Text(
-                                                    text = groupTitle(g, g == sel),
+                                                    text = groupTitle(g),
+                                                    hiddenPrefix = if (g == sel) 0 else 2,
                                                     color = AccentBlue,
                                                     style = body,
                                                     maxLines = 1,
@@ -3184,7 +3208,7 @@ private fun MemoryDialog(
                                                         softWrap = false,
                                                         modifier = Modifier
                                                             .clickableNoRipple { editGroup = g; delGroup = null }
-                                                            .padding(end = 8.dp, top = 2.dp, bottom = 2.dp)
+                                                            .padding(end = 8.dp)
                                                     )
                                                     // Vazir draws "حذف" about 0.165 em higher than "ویرایش": moved down to the same line
                                                     val ts = LocalTextSize.current
@@ -3206,7 +3230,7 @@ private fun MemoryDialog(
                                                                     delGroup = g
                                                                 }
                                                             }
-                                                            .padding(end = 8.dp, top = 2.dp, bottom = 2.dp)
+                                                            .padding(end = 8.dp)
                                                     )
                                                 }
                                             }
