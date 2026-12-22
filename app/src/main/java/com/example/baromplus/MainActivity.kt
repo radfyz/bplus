@@ -1116,6 +1116,18 @@ private fun GradeSumScreen(
         examDates.putAll(out)
     }
 
+    // puts deleted papers back (and their exam and date)
+    fun restoreMemory(u: MemUndo) {
+        // the papers go back to their old places, lowest position first
+        u.items.sortedBy { it.first }.forEach { (i, m) -> memory.add(i.coerceAtMost(memory.size), m) }
+        u.examKey?.let { k ->
+            if (k.third.isNotBlank() && k !in exams) exams.add(k)
+            if (!u.date.isNullOrEmpty()) examDates[k] = u.date
+        }
+        // the sheet is empty and the memory has papers again: the button shows the memory
+        if (sheets[cur].entries.isEmpty()) memMark = cur to emptyList()
+    }
+
     fun removeSaved(f: Int, v: String) {
         when (f) {
             0 -> schools.remove(v)
@@ -1421,14 +1433,7 @@ private fun GradeSumScreen(
                 )
                 TextButton(onClick = {
                     buzzer.tap()
-                    // put the papers back in their old places, lowest position first
-                    u.items.sortedBy { it.first }.forEach { (i, m) -> memory.add(i.coerceAtMost(memory.size), m) }
-                    u.examKey?.let { k ->
-                        if (k !in exams) exams.add(k)
-                        if (!u.date.isNullOrEmpty()) examDates[k] = u.date
-                    }
-                    // the sheet is empty and the memory has papers again: the button shows the memory
-                    if (sheet.entries.isEmpty()) memMark = cur to emptyList()
+                    restoreMemory(u)
                     memUndo = null
                 }) {
                     Text(
@@ -1807,7 +1812,13 @@ private fun GradeSumScreen(
                 // a changed total no longer matches the typed scores, so they are removed
                 if (idx in memory.indices && memory[idx].score != v) memory[idx] = memory[idx].copy(score = v, entries = emptyList())
             },
+            onRestore = { u ->
+                restoreMemory(u)
+                // already restored here: the bar must not add it a second time
+                memUndo = null
+            },
             onDelete = { idx ->
+                var removedExam: MemUndo? = null
                 val m = memory.getOrNull(idx)
                 if (m != null) {
                     val key = Triple(m.school, m.cls, m.exam)
@@ -1819,7 +1830,9 @@ private fun GradeSumScreen(
                         forgetExam(m.school, m.cls, m.exam)
                     }
                     memUndo = MemUndo(listOf(idx to m), if (gone) key else null, if (gone) date else null, "برگه پاک شد")
+                    if (gone) removedExam = memUndo
                 }
+                removedExam
             },
             onDeleteEntry = { idx, ei ->
                 val m = memory.getOrNull(idx)
@@ -1843,7 +1856,7 @@ private fun GradeSumScreen(
                     .map { it.index to it.value }
                 memory.removeAll { it.school == school && it.cls == k.first && it.exam == k.second }
                 forgetExam(school, k.first, k.second)
-                memUndo = MemUndo(removed, key, date, "کل آزمون پاک شد")
+                MemUndo(removed, key, date, "کل آزمون پاک شد").also { memUndo = it }
             },
             onRenameGroup = { k, newName, newDate ->
                 // an exam of the memory page: new name (blank = keep it) and/or new date
@@ -3086,12 +3099,13 @@ private fun MemoryDialog(
     listOnly: Boolean,
     dateOf: (String, String) -> String,
     onEdit: (Int, Int) -> Unit,
-    onDelete: (Int) -> Unit,
+    onDelete: (Int) -> MemUndo?,
+    onRestore: (MemUndo) -> Unit,
     onDeleteEntry: (Int, Int) -> Unit,
     onBuzz: () -> Unit,
     onEditInMain: (Int) -> Unit,
     onPhotosChange: (Int, (List<String>) -> List<String>) -> Unit,
-    onDeleteGroup: (Pair<String, String>) -> Unit,
+    onDeleteGroup: (Pair<String, String>) -> MemUndo,
     onRenameGroup: (Pair<String, String>, String, String?) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -3114,6 +3128,13 @@ private fun MemoryDialog(
             confirmDelete = false
         }
     }
+    // deleted exams, for undo / redo; forgotten when the window closes
+    val undoStack = remember { mutableStateListOf<MemUndo>() }
+    val redoStack = remember { mutableStateListOf<MemUndo>() }
+    fun deleteExam(g: Pair<String, String>) {
+        redoStack.clear()
+        undoStack.add(onDeleteGroup(g))
+    }
     // exam name tapped: its options (edit / delete) show next to it; the edit box opens under it
     var menuGroup by remember { mutableStateOf<Pair<String, String>?>(null) }
     var editGroup by remember { mutableStateOf<Pair<String, String>?>(null) }
@@ -3131,6 +3152,7 @@ private fun MemoryDialog(
         val r = redEntry
         if (r != null) {
             delay(250)
+            redoStack.clear()
             onDeleteEntry(r.first, r.second)
             redEntry = null
         }
@@ -3192,8 +3214,38 @@ private fun MemoryDialog(
                                 },
                                 hint = "نام آزمون را وارد کنید...",
                                 style = body,
-                                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
+                                modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp)
                             )
+                        }
+                        // undo / redo, at the left edge of the search box. The row always keeps its height,
+                        // so nothing moves when the buttons appear.
+                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().height(36.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                if (undoStack.isNotEmpty() || redoStack.isNotEmpty()) {
+                                    fun closeMenus() {
+                                        menuGroup = null
+                                        editGroup = null
+                                        delGroup = null
+                                        openIdx = null
+                                        confirmDelete = false
+                                    }
+                                    HistoryButton(redo = false, enabled = undoStack.isNotEmpty()) {
+                                        val u = undoStack.removeAt(undoStack.lastIndex)
+                                        onRestore(u)
+                                        redoStack.add(u)
+                                        u.examKey?.let { picked = it.second to it.third }
+                                        closeMenus()
+                                    }
+                                    HistoryButton(redo = true, enabled = redoStack.isNotEmpty()) {
+                                        val u = redoStack.removeAt(redoStack.lastIndex)
+                                        u.examKey?.let { undoStack.add(onDeleteGroup(it.second to it.third)) }
+                                        closeMenus()
+                                    }
+                                }
+                            }
                         }
                         if (sel == null) {
                             Text("آزمونی با این نام پیدا نشد.", style = body)
@@ -3272,7 +3324,7 @@ private fun MemoryDialog(
                                                             .offset { IntOffset(0, if (delGroup == g) 0 else (ts.sp.toPx() * 0.165f).roundToInt()) }
                                                             .clickableNoRipple {
                                                                 if (delGroup == g) {
-                                                                    onDeleteGroup(g)
+                                                                    deleteExam(g)
                                                                     delGroup = null
                                                                     menuGroup = null
                                                                     editGroup = null
@@ -3306,6 +3358,7 @@ private fun MemoryDialog(
                                                         // an exam without a name: a date needs a name to belong to
                                                         if (newDate != null) appToast(context, "ابتدا نام آزمون را وارد کنید...") else editGroup = null
                                                     } else {
+                                                        redoStack.clear()
                                                         onRenameGroup(g, name, newDate)
                                                         if (name.isNotBlank()) picked = g.first to name
                                                         editGroup = null
@@ -3370,7 +3423,8 @@ private fun MemoryDialog(
                                                     .clickableNoRipple {
                                                         openIdx = null
                                                         redEntry = null
-                                                        onDelete(iv.index)
+                                                        redoStack.clear()
+                                                        onDelete(iv.index)?.let { undoStack.add(it) }
                                                     }
                                                     .padding(end = 8.dp, top = 8.dp, bottom = 8.dp)
                                             )
@@ -3417,7 +3471,7 @@ private fun MemoryDialog(
                             // fixed (does not scroll): always visible under the list
                             if (listOnly) DialogTextButton(onClick = {
                                 if (confirmDelete) {
-                                    onDeleteGroup(sel)
+                                    deleteExam(sel)
                                     confirmDelete = false
                                 } else {
                                     confirmDelete = true
@@ -3475,6 +3529,7 @@ private fun MemoryDialog(
                     onEditInMain(idx)
                 }) else null,
                 onConfirm = { v ->
+                    redoStack.clear()
                     onEdit(idx, v)
                     editIdx = null
                 }
@@ -3491,6 +3546,38 @@ private fun MemoryDialog(
                 onRestore = { i, n -> onPhotosChange(idx) { l -> l.toMutableList().also { x -> x.add(i.coerceIn(0, x.size), n) } } },
                 onDismiss = { viewIdx = null }
             )
+        }
+    }
+}
+
+// A grey pill with a curved arrow: left = undo, right (mirrored) = redo.
+@Composable
+private fun HistoryButton(redo: Boolean, enabled: Boolean, onClick: () -> Unit) {
+    val color = MaterialTheme.colorScheme.onSurface
+    Box(
+        modifier = Modifier
+            .size(width = 48.dp, height = 36.dp)
+            .alpha(if (enabled) 1f else 0.35f)
+            .background(ButtonFill, androidx.compose.foundation.shape.RoundedCornerShape(50))
+            .clickableNoRipple { if (enabled) onClick() },
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(modifier = Modifier.size(20.dp)) {
+            val w = size.width
+            val h = size.height
+            fun x(f: Float) = if (redo) w * (1f - f) else w * f
+            val arrow = Path().apply {
+                // arrow head
+                moveTo(x(0.38f), h * 0.14f)
+                lineTo(x(0.14f), h * 0.38f)
+                lineTo(x(0.38f), h * 0.62f)
+                // shaft and the turn back
+                moveTo(x(0.14f), h * 0.38f)
+                lineTo(x(0.62f), h * 0.38f)
+                cubicTo(x(0.95f), h * 0.38f, x(0.95f), h * 0.84f, x(0.62f), h * 0.84f)
+                lineTo(x(0.45f), h * 0.84f)
+            }
+            drawPath(arrow, color, style = androidx.compose.ui.graphics.drawscope.Stroke(width = w * 0.1f))
         }
     }
 }
