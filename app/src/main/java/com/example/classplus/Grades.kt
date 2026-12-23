@@ -1,0 +1,525 @@
+package com.example.classplus
+
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
+import android.content.Context
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.ClickableText
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import org.json.JSONArray
+import org.json.JSONObject
+import androidx.compose.foundation.shape.CircleShape
+import java.text.Collator
+import java.util.Locale
+
+private const val ABSENT = "غ"
+
+private enum class Sort(val title: String) {
+    FAMILY("نام خانوادگی"), HIGH("نمره، زیاد به کم"), LOW("نمره، کم به زیاد"), LIST("ترتیب لیست کلاسی"), CODE("کد ملی")
+}
+
+data class Exam(val id: Long, val title: String, val subject: String, val date: String,
+                val max: Double, val scores: Map<String, String> = emptyMap())
+
+private fun cleanScore(s: String): String {
+    val t = latinDigits(s).map { if (it in "٫/,،") '.' else it }.filter { it in '0'..'9' || it == '.' }.joinToString("")
+    return if (t.count { it == '.' } > 1) t.dropLast(1) else t.take(5)
+}
+
+private fun show(value: String) =
+    value.map { if (it in '0'..'9') '۰' + (it - '0') else if (it == '.') '٫' else it }.joinToString("")
+
+private fun format(n: Double) = show(String.format(Locale.US, "%.2f", n).trimEnd('0').trimEnd('.'))
+
+private fun plain(n: Double) = String.format(Locale.US, "%.2f", n).trimEnd('0').trimEnd('.')
+
+@Composable
+fun Gradebook(drafts: MutableMap<String, ClassList>, history: History, openRoster: () -> Unit,
+              target: Recent?, targetShown: () -> Unit, close: () -> Unit) {
+    val context = LocalContext.current
+    val selection = remember { Selection(context, drafts, history) }
+    var changing by remember { mutableStateOf<Exam?>(null) }
+    var deleting by remember { mutableStateOf<Exam?>(null) }
+    var sort by remember { mutableStateOf(Sort.FAMILY) }
+    var showCode by remember { mutableStateOf(false) }
+    val school = selection.school
+    val className = selection.className
+    val ready = school.isNotEmpty() && className.isNotEmpty()
+    val examsKey = "exams:$school\u001F$className"
+    val students = remember(school, className) {
+        if (ready) openClass(context, studentsKey(school, className)) else emptyList()
+    }
+    var exams by remember(school, className, history.version) { mutableStateOf(if (ready) loadExams(context, examsKey) else emptyList()) }
+    var tab by remember { mutableStateOf(0) }
+    var creating by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf(exams.find { target?.page == "exam" && it.id == target.exam }) }
+    var student by remember { mutableStateOf(students.find { target?.page == "student" && it.code == target.code }) }
+
+    // The list counts as opened only when it is what the page shows first
+    LaunchedEffect(school, className) {
+        if (editing == null && student == null) addRecent(context, Recent("grades", school, className))
+    }
+    LaunchedEffect(editing?.id, student?.code) {
+        // A new exam is listed once it is saved
+        editing?.let { e ->
+            if (exams.any { it.id == e.id }) addRecent(context, Recent("exam", school, className, exam = e.id))
+        }
+        student?.let { addRecent(context, Recent("student", school, className, code = it.code)) }
+        targetShown()
+    }
+
+    fun store(list: List<Exam>) {
+        exams = list
+        saveExams(context, examsKey, list)
+    }
+    deleting?.let { e ->
+        ConfirmDialog("این آزمون و نمره‌هایش حذف شود؟", { deleting = null }) {
+            history.clear()
+            dropExamPhotos(context, e.id)
+            store(exams.filterNot { it.id == e.id })
+        }
+    }
+    val heading = "$school  |  $className"
+
+    val exam = editing
+    val shown = student
+    if (exam != null) {
+        // A fresh sheet for each exam, so nothing typed or searched carries over
+        key(exam.id) { ScoreSheet(exams, { editing = it }, heading, sort, { sort = it }, showCode, { showCode = it }, exam, students, exams.any { it.id == exam.id },
+            save = { saved ->
+                exams = if (exams.any { it.id == saved.id }) exams.map { if (it.id == saved.id) saved else it }
+                        else exams + saved
+                saveExams(context, examsKey, exams)
+                addRecent(context, Recent("exam", school, className, exam = saved.id))
+                editing = null
+            },
+            delete = {
+                history.clear()
+                dropExamPhotos(context, exam.id)
+                exams = exams.filterNot { it.id == exam.id }
+                saveExams(context, examsKey, exams)
+                editing = null
+            },
+            close = { editing = null }) }
+        return
+    }
+    changing?.let { old ->
+        NewExam(old, cancel = { changing = null }) { new ->
+            if (new != old && editExam(context, new)) {
+                history.add { _, forward -> editExam(context, if (forward) new else old) }
+                exams = loadExams(context, examsKey)
+            }
+            changing = null
+        }
+        return
+    }
+    if (creating) {
+        NewExam(cancel = { creating = false }) { creating = false; editing = it }
+        return
+    }
+    if (shown != null) {
+        StudentGrades(heading, shown, exams) { student = null }
+        return
+    }
+
+    Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            T("دفتر نمره", Modifier.weight(1f).padding(16.dp), 19)
+        }
+        PickerBox(selection.schools, school, "نام مدرسه", "افزودن مدرسه...",
+            selection::renameSchool, selection::deleteSchool) { selection.chooseSchool(it) }
+        if (school.isNotEmpty()) key(school) {
+            PickerBox(selection.classes, className, "نام کلاس", "افزودن کلاس...",
+                selection::renameClass, selection::deleteClass) { selection.chooseClass(it) }
+        }
+        TabRow(tab) {
+            listOf("آزمون‌ها", "دانش‌آموزان").forEachIndexed { i, title ->
+                Tab(tab == i, { tab = i }, text = { T(title) })
+            }
+        }
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            if (!ready) Message("ابتدا مدرسه و کلاس را انتخاب کنید.")
+            else if (students.isEmpty()) RosterHint(openRoster)
+            else if (tab == 0) {
+                if (exams.isEmpty()) Message("هنوز آزمونی ثبت نشده.")
+                else LazyColumn {
+                    items(exams.reversed()) { e ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f).clickable { editing = e }.padding(16.dp)) {
+                                T(listOf(e.title, e.subject).filter { it.isNotEmpty() }.joinToString(" - "))
+                                T("${showDate(e.date)}  |  از ${format(e.max)}", size = 12, color = Accent)
+                            }
+                            EditButton { changing = e }
+                            TrashButton { deleting = e }
+                        }
+                        HorizontalDivider(thickness = 0.5.dp, color = SoftLine)
+                    }
+                }
+            } else LazyColumn {
+                items(students) { s ->
+                    T("${s.first} ${s.last}", Modifier.fillMaxWidth().clickable { student = s }.padding(16.dp))
+                    HorizontalDivider(thickness = 0.5.dp, color = SoftLine)
+                }
+            }
+        }
+        Row(Modifier.fillMaxWidth().padding(12.dp), Arrangement.spacedBy(10.dp)) {
+            Pill("بستن", Modifier.weight(1f), onClick = close)
+            Pill("آزمون جدید", Modifier.weight(1f), ready && students.isNotEmpty()) { creating = true }
+        }
+    }
+}
+
+@Composable
+private fun Message(text: String) =
+    Box(Modifier.fillMaxSize().padding(24.dp), Alignment.Center) { T(text, color = Accent) }
+
+// The empty-class message; only the words "class list" are a link to that page
+@Composable
+private fun RosterHint(open: () -> Unit) {
+    val link = "«لیست کلاسی»"
+    val message = "ابتدا در $link دانش‌آموزان این کلاس را ثبت کنید."
+    val start = message.indexOf(link)
+    val text = buildAnnotatedString {
+        append(message)
+        addStyle(SpanStyle(color = Color(0xFF5B9BF0), textDecoration = TextDecoration.Underline), start, start + link.length)
+    }
+    Box(Modifier.fillMaxSize().padding(24.dp), Alignment.Center) {
+        ClickableText(text, style = TextStyle(color = Accent, fontSize = 15.sp, fontFamily = Vazir, textAlign = TextAlign.Center)) {
+            if (it in start until start + link.length) open()
+        }
+    }
+}
+
+@Composable
+internal fun NewExam(old: Exam? = null, start: String? = null, cancel: () -> Unit, done: (Exam) -> Unit) {
+    var title by remember { mutableStateOf(old?.title ?: "") }
+    var subject by remember { mutableStateOf(old?.subject ?: "") }
+    var date by remember { mutableStateOf(old?.date ?: start ?: todayDate()) }
+    var max by remember { mutableStateOf(old?.let { plain(it.max) } ?: "20") }
+    val top = max.toDoubleOrNull() ?: 0.0
+    // The highest score already saved; the new maximum can't be below it
+    val best = old?.scores?.values?.mapNotNull { it.toDoubleOrNull() }?.maxOrNull() ?: 0.0
+    BackHandler { cancel() }
+    Column(Modifier.fillMaxSize().safeDrawingPadding().padding(12.dp), Arrangement.spacedBy(10.dp)) {
+        T(if (old == null) "آزمون جدید" else "ویرایش آزمون", size = 19)
+        OutlinedTextField(title, { title = it }, Modifier.fillMaxWidth(), label = { T("عنوان آزمون") }, singleLine = true)
+        OutlinedTextField(subject, { subject = it }, Modifier.fillMaxWidth(), label = { T("نام درس (اختیاری)") }, singleLine = true)
+        // The field only shows the date; a tap anywhere on it opens the calendar
+        var picking by remember { mutableStateOf(false) }
+        Box {
+            OutlinedTextField(showDate(date), {}, Modifier.fillMaxWidth(), readOnly = true, label = { T("تاریخ") }, singleLine = true)
+            Box(Modifier.matchParentSize().clickable { picking = true })
+        }
+        if (picking) ExamDatePicker(date, { picking = false }) { date = it; picking = false }
+        OutlinedTextField(show(max), { max = cleanScore(it) }, Modifier.fillMaxWidth(), label = { T("سقف نمره") },
+            singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
+        if (top > 0 && top < best) T("سقف نمره نمی‌تواند کمتر از بالاترین نمرهٔ ثبت‌شده (${format(best)}) باشد.", size = 12, color = Accent)
+        Spacer(Modifier.weight(1f))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            IconPill(false, Modifier.weight(1f), onClick = cancel)
+            val valid = title.isNotBlank() && top > 0 && top >= best
+            fun result() = Exam(old?.id ?: System.currentTimeMillis(), title.trim(), subject.trim(), date.trim(), top,
+                old?.scores ?: emptyMap())
+            if (old == null && start == null) Pill("ادامه", Modifier.weight(1f), valid) { done(result()) }
+            else IconPill(true, Modifier.weight(1f), valid) { done(result()) }
+        }
+    }
+}
+
+@Composable
+private fun ScoreSheet(exams: List<Exam>, open: (Exam) -> Unit, heading: String, chosenSort: Sort, setSort: (Sort) -> Unit,
+                       codeChecked: Boolean, setShowCode: (Boolean) -> Unit, exam: Exam, students: List<Student>, exists: Boolean,
+                       save: (Exam) -> Unit, delete: () -> Unit, close: () -> Unit) {
+    val context = LocalContext.current
+    val focus = LocalFocusManager.current
+    val scores = remember(exam.id) { mutableStateMapOf<String, String>().apply { putAll(exam.scores) } }
+    var ask by remember { mutableStateOf<String?>(null) }
+    fun filled() = scores.filterValues { it.isNotEmpty() }
+    fun wrong(v: String) = v.isNotEmpty() && v != ABSENT && (v.toDoubleOrNull()?.let { it > exam.max } ?: true)
+    fun leave() { if (!exists || filled() != exam.scores) ask = "leave" else close() }
+    BackHandler { leave() }
+    // The page tabs ask this before leaving, so typed scores are not lost silently
+    SideEffect { unsavedScores = { !exists || filled() != exam.scores } }
+    DisposableEffect(Unit) { onDispose { unsavedScores = null } }
+    var target by remember { mutableStateOf<Exam?>(null) }
+    var paper by remember { mutableStateOf<Student?>(null) }
+    paper?.let { s ->
+        val v = scores[s.code] ?: ""
+        PaperScreen(exam.id, s.code, "${s.first} ${s.last}", v, exam.max) { result ->
+            if (result != null) scores[s.code] = result
+            paper = null
+        }
+    }
+    var examMenu by remember { mutableStateOf(false) }
+    fun go(other: Exam) {
+        if (other.id == exam.id) return
+        if (!exists || filled() != exam.scores) { target = other; ask = "switch" } else open(other)
+    }
+    // Exams are kept oldest first; a new, unsaved one comes after all of them
+    val index = exams.indexOfFirst { it.id == exam.id }.let { if (it < 0) exams.size else it }
+    val previous = exams.getOrNull(index - 1)
+    val next = exams.getOrNull(index + 1)
+    // National codes are offered only for an exam that has been saved
+    val showCode = exists && codeChecked
+    val sort = if (chosenSort == Sort.CODE && !showCode) Sort.FAMILY else chosenSort
+
+    // The order is worked out only when a sort is picked, so rows do not jump while typing
+    var round by remember { mutableStateOf(0) }
+    var menu by remember { mutableStateOf(false) }
+    val list = remember(sort, round, students) {
+        val collator = Collator.getInstance(Locale("fa"))
+        val byName = Comparator<Student> { a, b ->
+            val family = collator.compare(a.last, b.last)
+            if (family != 0) family else collator.compare(a.first, b.first)
+        }
+        fun score(s: Student) = scores[s.code]?.toDoubleOrNull()
+        when (sort) {
+            Sort.LIST -> students
+            Sort.FAMILY -> students.sortedWith(byName)
+            Sort.CODE -> students.sortedWith(compareBy<Student> { it.code.isBlank() }.thenBy { it.code })
+            // Absent and empty scores always go last
+            Sort.HIGH, Sort.LOW -> students.sortedWith(
+                compareBy<Student> { score(it) == null }
+                    .thenBy { s -> (score(s) ?: 0.0).let { if (sort == Sort.HIGH) -it else it } }
+                    .then(byName)
+            )
+        }
+    }
+    // Matches are worked out when the search text changes, so a row stays while its score is edited
+    var query by remember { mutableStateOf("") }
+    val found = remember(query, list) {
+        val q = normalizeName(query)
+        val number = latinDigits(q).replace('٫', '.').replace('/', '.').toDoubleOrNull()
+        // Each student keeps the row number of the full list
+        list.withIndex().filter { (_, s) ->
+            when {
+                q.isEmpty() -> true
+                number != null -> scores[s.code]?.toDoubleOrNull() == number
+                else -> nameMatches(s, q)
+            }
+        }
+    }
+    val listState = rememberLazyListState()
+    LaunchedEffect(sort, round, query) { listState.scrollToItem(0) }
+
+    Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+        T(heading, Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp), 15, Accent)
+        Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f)) {
+                T("${exam.title} (از ${format(exam.max)}) ▼",
+                    Modifier.fillMaxWidth().clickable { examMenu = true }.padding(vertical = 16.dp), 17)
+                DropdownMenu(examMenu, { examMenu = false }) {
+                    exams.reversed().forEach { e ->
+                        DropdownMenuItem(
+                            text = {
+                                Column {
+                                    T(listOf(e.title, e.subject).filter { it.isNotEmpty() }.joinToString(" - "),
+                                        color = if (e.id == exam.id) Accent else Color.Unspecified)
+                                    T(showDate(e.date), size = 11, color = Accent)
+                                }
+                            },
+                            onClick = { examMenu = false; go(e) })
+                    }
+                }
+            }
+            if (exists) ThemedShareButton(allowed = {
+                val bad = scores.values.any { wrong(it) }
+                if (bad) Toast.makeText(context, "نمره‌های قرمز بیشتر از سقف یا نادرست هستند.", Toast.LENGTH_LONG).show()
+                !bad
+            }, web = {
+                shareGradePage(context,
+                    listOf(heading, listOf(exam.title, exam.subject).filter { it.isNotEmpty() }.joinToString(" - "),
+                        "${showDate(exam.date)}  |  نمره از ${format(exam.max)}"),
+                    list.map { s ->
+                        val v = scores[s.code] ?: ""
+                        Triple(s.code, "${s.first} ${s.last}",
+                            if (v == ABSENT) "غایب" else if (v.isEmpty()) "ثبت نشده" else show(v))
+                    })
+            }) { dark ->
+                shareScores(context,
+                    listOf(heading, listOf(exam.title, exam.subject).filter { it.isNotEmpty() }.joinToString(" - "),
+                        "${showDate(exam.date)}  |  نمره از ${format(exam.max)}"),
+                    if (showCode) "کد ملی" else "نام و نام خانوادگی",
+                    // Every student, in the chosen order, whatever the search box shows
+                    list.map { s ->
+                        val v = scores[s.code] ?: ""
+                        // Same as the screen: the national code takes the place of the name
+                        (if (showCode && s.code.isNotBlank()) s.code else "${s.first} ${s.last}") to if (v == ABSENT) "غایب" else if (v.isEmpty()) "-" else show(v)
+                    }, dark)
+            }
+            if (exists) TrashButton { ask = "delete" }
+        }
+        SearchBox(query) { query = it }
+        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+          Box(Modifier.weight(1f)) {
+            TextButton({ menu = true }) { T("مرتب‌سازی: ${sort.title} ▼", size = 13) }
+            DropdownMenu(menu, { menu = false }) {
+                Sort.values().filter { it != Sort.CODE || showCode }.forEach { option ->
+                    DropdownMenuItem(text = { T(option.title) },
+                        onClick = { menu = false; setSort(option); round++ })
+                }
+            }
+          }
+          if (exists) Row(Modifier.height(48.dp).toggleable(codeChecked, role = Role.Checkbox, onValueChange = setShowCode)
+              .padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+              TickBox(codeChecked)
+              Spacer(Modifier.width(10.dp))
+              T("نمایش کد ملی", size = 13)
+          }
+        }
+        LazyColumn(Modifier.weight(1f).padding(horizontal = 8.dp), state = listState) {
+            items(found, key = { it.value.code }) { (i, s) ->
+                val value = scores[s.code] ?: ""
+                val absent = value == ABSENT
+                Row(Modifier.height(52.dp)) {
+                    Cell(0.5f) { T(faNumber(i + 1)) }
+                    Cell(2f) {
+                        // A tap on the name opens the score keys and the camera
+                        Box(Modifier.fillMaxSize().clickable { paper = s }, Alignment.Center) {
+                        // The national code takes the place of the name; a student without one keeps the name
+                        T(if (showCode && s.code.isNotBlank()) s.code else "${s.first} ${s.last}", size = 13)
+                        }
+                    }
+                    Cell(1f) {
+                        if (absent) T("غایب", color = Accent)
+                        else BasicTextField(
+                            show(value), { scores[s.code] = cleanScore(it) },
+                            Modifier.fillMaxWidth(), singleLine = true,
+                            textStyle = TextStyle(color = if (wrong(value)) Color.Red else Ink,
+                                fontFamily = Vazir, fontSize = 16.sp, textAlign = TextAlign.Center),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
+                            keyboardActions = KeyboardActions(onNext = { focus.moveFocus(FocusDirection.Down) }),
+                            cursorBrush = SolidColor(Accent)
+                        )
+                    }
+                    Cell(0.8f) {
+                        Box(Modifier.fillMaxSize().background(if (absent) ButtonFill else Color.Transparent)
+                            .clickable { scores[s.code] = if (absent) "" else ABSENT }, Alignment.Center) {
+                            T("غایب", size = 11, color = if (absent) Ink else Accent)
+                        }
+                    }
+                }
+            }
+        }
+        Row(Modifier.fillMaxWidth().padding(12.dp), Arrangement.spacedBy(10.dp)) {
+            // In RTL the first button is on the right: previous exam
+            RoundButton("▶", previous != null) { previous?.let { go(it) } }
+            Pill("بستن", Modifier.weight(1f)) { leave() }
+            IconPill(true, Modifier.weight(1f)) {
+                if (scores.values.any { wrong(it) })
+                    Toast.makeText(context, "نمره‌های قرمز بیشتر از سقف یا نادرست هستند.", Toast.LENGTH_LONG).show()
+                else save(exam.copy(scores = filled()))
+            }
+            RoundButton("◀", next != null) { next?.let { go(it) } }
+        }
+    }
+    ask?.let { what ->
+        AlertDialog(
+            onDismissRequest = { ask = null },
+            text = { T(if (what == "delete") "این آزمون و نمره‌هایش حذف شود؟" else if (what == "switch") "نمره‌ها ثبت نشده‌اند. بدون ثبت به آزمون دیگر می‌روید؟"
+                else "نمره‌ها ثبت نشده‌اند. خارج می‌شوید؟") },
+            confirmButton = { SaveButton(label = "بله") { ask = null; when (what) {
+                "delete" -> delete()
+                "switch" -> target?.let(open)
+                else -> close()
+            } } },
+            dismissButton = { CancelButton { ask = null } }
+        )
+    }
+}
+
+@Composable
+private fun RoundButton(arrow: String, enabled: Boolean, onClick: () -> Unit) =
+    Button(onClick, Modifier.size(48.dp), enabled = enabled, shape = CircleShape, contentPadding = PaddingValues(0.dp),
+        colors = ButtonDefaults.buttonColors(containerColor = ButtonFill, contentColor = Ink)) { T(arrow) }
+
+// Rounded, thin-bordered search field with a magnifier at its start
+@Composable
+internal fun SearchBox(query: String, hint: String = "جستجوی نمره، نام یا نام خانوادگی",
+                       change: (String) -> Unit) {
+    val shape = RoundedCornerShape(14.dp)
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(42.dp)
+            .background(Color(0xFF1A1A18), shape).border(1.dp, Color(0xFF333331), shape)
+            .padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+        Canvas(Modifier.size(20.dp)) {
+            val w = 2.dp.toPx()
+            drawCircle(Accent, size.width * 0.36f, Offset(size.width * 0.42f, size.height * 0.42f), style = Stroke(w))
+            drawLine(Accent, Offset(size.width * 0.68f, size.height * 0.68f),
+                Offset(size.width * 0.94f, size.height * 0.94f), w, StrokeCap.Round)
+        }
+        BasicTextField(
+            query, change, Modifier.weight(1f).padding(start = 14.dp), singleLine = true,
+            textStyle = TextStyle(color = Ink, fontFamily = Vazir, fontSize = 14.sp),
+            cursorBrush = SolidColor(Accent),
+            decorationBox = { field ->
+                Box(contentAlignment = Alignment.CenterStart) {
+                    if (query.isEmpty()) T(hint, size = 14, color = Accent)
+                    field()
+                }
+            }
+        )
+        if (query.isNotEmpty()) CancelButton { change("") }
+    }
+}
+
+@Composable
+private fun StudentGrades(heading: String, s: Student, exams: List<Exam>, close: () -> Unit) {
+    BackHandler { close() }
+    // Averages are scaled to 20; absences and empty scores are left out
+    fun average(list: List<Exam>): String {
+        val values = list.mapNotNull { e -> e.scores[s.code]?.toDoubleOrNull()?.let { it / e.max * 20 } }
+        return if (values.isEmpty()) "-" else format(values.average())
+    }
+    Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+        T(heading, Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp), 15, Accent)
+        T("${s.first} ${s.last}", Modifier.padding(16.dp), 19)
+        LazyColumn(Modifier.weight(1f).padding(horizontal = 16.dp)) {
+            exams.groupBy { it.subject }.forEach { (subject, list) ->
+                item {
+                    T("${subject.ifEmpty { "بدون نام درس" }}  |  میانگین از ۲۰: ${average(list)}",
+                        Modifier.padding(top = 16.dp, bottom = 8.dp), color = Accent)
+                }
+                items(list) { e ->
+                    val v = e.scores[s.code]
+                    val text = if (v == null) "-" else if (v == ABSENT) "غایب" else "${show(v)} از ${format(e.max)}"
+                    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+                        T("${e.title} (${showDate(e.date)})", Modifier.weight(1f), 13)
+                        T(text)
+                    }
+                }
+            }
+        }
+        Row(Modifier.fillMaxWidth().padding(12.dp)) { Pill("بستن", Modifier.weight(1f), onClick = close) }
+    }
+}

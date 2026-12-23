@@ -1,0 +1,763 @@
+package com.example.classplus
+
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.graphics.toArgb
+import android.app.Activity
+import android.content.Context
+import android.os.Bundle
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.OffsetMapping
+import androidx.compose.ui.text.input.TransformedText
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
+
+internal val Vazir = FontFamily(Font(R.font.vazirmatn_text))
+private val Numbers = FontFamily(Font(R.font.vazirmatn_numeric))
+internal val ButtonFill = Color(0xFF2C2C2A)
+internal val Ink = Color(0xFFF0EFEB)
+internal val Accent = Color(0xFF9E9E9E)   // pale grey, no pink
+internal val SoftLine = Color(0x24FFFFFF)
+private val PageBg = Color(0xFF151515)   // background of the right-menu pages
+
+// Letters are Vazir Regular; every run of digits gets the bold number font
+private fun styled(s: String) = buildAnnotatedString {
+    append(s)
+    Regex("\\d+").findAll(s).forEach {
+        addStyle(SpanStyle(fontFamily = Numbers, fontWeight = FontWeight.Bold), it.range.first, it.range.last + 1)
+    }
+}
+
+@Composable
+internal fun Pill(text: String, modifier: Modifier = Modifier, enabled: Boolean = true,
+                  padding: PaddingValues = ButtonDefaults.ContentPadding, onClick: () -> Unit) =
+    Button(onClick, modifier.height(48.dp), enabled = enabled, contentPadding = padding,
+        colors = ButtonDefaults.buttonColors(containerColor = ButtonFill, contentColor = Ink)) { T(text) }
+
+class MainActivity : ComponentActivity() {
+    // Goes up every time the app comes to the front
+    private var resumes by mutableStateOf(0)
+
+    override fun onResume() {
+        super.onResume()
+        resumes++
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        migrateToRoom(this)
+        migrateSettings(this)
+        migrateSubjects(this)
+        CalendarChoice.load(this)
+        setContent {
+            MaterialTheme(colorScheme = darkColorScheme(
+                primary = Accent, background = PageBg, surface = PageBg,
+                surfaceContainerHigh = Color(0xFF20201E),
+                surfaceContainerLow = Color(0xFF1A1A18), onSurface = Ink, onBackground = Ink)) {
+                CompositionLocalProvider(
+                    LocalLayoutDirection provides LayoutDirection.Rtl,
+                    LocalTextStyle provides TextStyle(fontFamily = Vazir)
+                ) { Surface(Modifier.fillMaxSize()) { App(resumes) } }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun T(text: String, modifier: Modifier = Modifier, size: Int = 15, color: Color = Color.Unspecified,
+               lines: Int = Int.MAX_VALUE) =
+    Text(styled(text), modifier, color = color, fontSize = size.sp, fontFamily = Vazir,
+        maxLines = lines, overflow = TextOverflow.Ellipsis)
+
+// Two lines: long on top, shorter below, both ending at the right (not mirrored in RTL)
+@Composable
+private fun MenuIcon() = Canvas(Modifier.size(width = 22.dp, height = 12.dp)) {
+    val w = 2.dp.toPx()
+    drawLine(Ink, Offset(w / 2, w / 2), Offset(size.width - w / 2, w / 2), w, StrokeCap.Round)
+    drawLine(Ink, Offset(size.width * 0.375f, size.height - w / 2), Offset(size.width - w / 2, size.height - w / 2), w, StrokeCap.Round)
+}
+
+// Class list: three rows, each with a dot on the right (the reading start in RTL)
+@Composable
+private fun ListIcon(color: Color = Ink) = Canvas(Modifier.size(22.dp)) {
+    val w = 2.dp.toPx()
+    listOf(0.22f, 0.5f, 0.78f).forEach {
+        val y = size.height * it
+        drawCircle(color, w * 0.8f, Offset(size.width - w, y))
+        drawLine(color, Offset(w / 2, y), Offset(size.width * 0.68f, y), w, StrokeCap.Round)
+    }
+}
+
+// Gradebook: an open book
+@Composable
+private fun GradeIcon(color: Color = Ink) = Canvas(Modifier.size(22.dp)) {
+    val w = 2.dp.toPx()
+    fun line(x1: Float, y1: Float, x2: Float, y2: Float) = drawLine(color,
+        Offset(size.width * x1, size.height * y1), Offset(size.width * x2, size.height * y2), w, StrokeCap.Round)
+    listOf(0.1f, 0.9f).forEach { x ->
+        line(x, 0.15f, x, 0.75f)
+        line(x, 0.15f, 0.5f, 0.3f)
+        line(x, 0.75f, 0.5f, 0.9f)
+    }
+    line(0.5f, 0.3f, 0.5f, 0.9f)
+}
+
+// Timetable grid; with a tick it stands for attendance
+@Composable
+private fun GridIcon(tick: Boolean, color: Color = Ink) = Canvas(Modifier.size(22.dp)) {
+    fun line(x1: Float, y1: Float, x2: Float, y2: Float) = drawLine(color,
+        Offset(size.width * x1, size.height * y1), Offset(size.width * x2, size.height * y2),
+        2.dp.toPx(), StrokeCap.Round)
+    line(0.1f, 0.15f, 0.9f, 0.15f); line(0.1f, 0.9f, 0.9f, 0.9f)
+    line(0.1f, 0.15f, 0.1f, 0.9f); line(0.9f, 0.15f, 0.9f, 0.9f)
+    if (tick) {
+        line(0.3f, 0.52f, 0.45f, 0.68f); line(0.45f, 0.68f, 0.72f, 0.36f)
+    } else {
+        line(0.1f, 0.4f, 0.9f, 0.4f); line(0.5f, 0.4f, 0.5f, 0.9f)
+    }
+}
+
+// The pages of the right menu as icon-only tabs: a rounded bar with the open page raised out of it
+@Composable
+private fun PageTabs(page: String, open: (String) -> Unit) {
+    val outline = Color(0xFF333331)
+    val shape = RoundedCornerShape(12.dp)
+    Box(Modifier.fillMaxWidth().padding(top = 8.dp), Alignment.Center) {
+        Row(Modifier.background(Color(0xFF1A1A18), shape).border(1.dp, outline, shape)) {
+            listOf("schedule" to "برنامهٔ هفتگی", "plan" to "طرح درس", "roster" to "لیست کلاسی",
+                "attendance" to "حضور و غیاب", "grades" to "دفتر نمره").forEach { (id, title) ->
+                val selected = page == id
+                val tint = if (selected) Ink else Accent
+                Box(
+                    Modifier.size(width = 64.dp, height = 44.dp)
+                        .then(if (selected) Modifier.background(ButtonFill, shape).border(1.dp, outline, shape) else Modifier)
+                        .clip(shape)
+                        .selectable(selected, role = Role.Tab) { if (!selected) open(id) }
+                        // The name is only read out by screen readers
+                        .semantics { contentDescription = title },
+                    Alignment.Center
+                ) {
+                    when (id) {
+                        "schedule" -> GridIcon(false, tint)
+                        "plan" -> PlanIcon(tint)
+                        "roster" -> ListIcon(tint)
+                        "grades" -> GradeIcon(tint)
+                        else -> GridIcon(true, tint)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Set while a score sheet is open; true when it holds scores that are not saved yet
+internal var unsavedScores: (() -> Boolean)? = null
+
+@Composable
+fun App(resumes: Int) {
+    val context = LocalContext.current
+    val drawer = rememberDrawerState(DrawerValue.Closed)
+    val scope = rememberCoroutineScope()
+    var page by remember { mutableStateOf("") }
+    // The page to go back to when the class list was opened from a link
+    var rosterBack by remember { mutableStateOf("") }
+    fun leaveRoster() { page = rosterBack; rosterBack = "" }
+    // The exam or student to show when the gradebook is opened from the recent list
+    var target by remember { mutableStateOf<Recent?>(null) }
+    // Unsaved edits of each class stay here while the app is running
+    val drafts = remember { mutableMapOf<String, ClassList>() }
+    val history = remember { History() }
+
+    // From the home page, go straight to attendance of the lesson in progress, once per lesson
+    LaunchedEffect(resumes) {
+        val lesson = currentLesson(context) ?: return@LaunchedEffect
+        val prefs = store(context)
+        if (page.isNotEmpty() || prefs.getString("autoLesson", "") == lesson.id) return@LaunchedEffect
+        prefs.edit().putString("school", lesson.school)
+            .putString("className:${lesson.school}", lesson.className)
+            .putString("autoLesson", lesson.id).apply()
+        page = "attendance"
+    }
+
+    if (page.isNotEmpty()) {
+        BackHandler { if (page == "roster") leaveRoster() else page = "" }
+        // The status and navigation bars take the page color while a page is open
+        val window = (context as Activity).window
+        DisposableEffect(Unit) {
+            val status = window.statusBarColor
+            val navigation = window.navigationBarColor
+            window.statusBarColor = PageBg.toArgb()
+            window.navigationBarColor = PageBg.toArgb()
+            onDispose {
+                window.statusBarColor = status
+                window.navigationBarColor = navigation
+            }
+        }
+        Surface(Modifier.fillMaxSize(), color = PageBg, contentColor = Ink) {
+            Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+                var waiting by remember { mutableStateOf<String?>(null) }
+                fun switchTo(next: String) {
+                    rosterBack = ""
+                    target = null
+                    page = next
+                }
+                PageTabs(page) { next ->
+                    if (unsavedScores?.invoke() == true) waiting = next else switchTo(next)
+                }
+                waiting?.let { next ->
+                    AlertDialog(
+                        onDismissRequest = { waiting = null },
+                        text = { T("نمره‌ها ثبت نشده‌اند. به صفحهٔ دیگر می‌روید؟") },
+                        confirmButton = { SaveButton(label = "بله") { waiting = null; switchTo(next) } },
+                        dismissButton = { CancelButton { waiting = null } }
+                    )
+                }
+                Box(Modifier.weight(1f)) {
+                    when (page) {
+                        "schedule" -> Schedule(drafts, history) { page = "" }
+                        "plan" -> LessonPlan(drafts, history) { page = "" }
+                    "roster" -> Roster(drafts, history) { leaveRoster() }
+                        "grades" -> Gradebook(drafts, history, { rosterBack = "grades"; page = "roster" },
+                            target, { target = null }) { page = "" }
+                        else -> Attendance(drafts, history) { page = "" }
+                    }
+                }
+            }
+        }
+        return
+    }
+    BackHandler(drawer.isOpen) { scope.launch { drawer.close() } }
+    // In RTL the drawer slides in from the right
+    ModalNavigationDrawer(drawerState = drawer, drawerContent = {
+        ModalDrawerSheet {
+            T("‎Class+‎", Modifier.padding(20.dp), 22, Accent)
+            HorizontalDivider()
+            NavigationDrawerItem(
+                icon = { GridIcon(false) }, label = { T("برنامهٔ هفتگی") }, selected = false,
+                onClick = { page = "schedule" }
+            )
+            NavigationDrawerItem(
+                icon = { PlanIcon() }, label = { T("طرح درس") }, selected = false,
+                onClick = { page = "plan" }
+            )
+            NavigationDrawerItem(
+                icon = { ListIcon() }, label = { T("لیست کلاسی") }, selected = false,
+                // The drawer stays open underneath, so closing the page returns to the menu
+                onClick = { page = "roster" }
+            )
+            NavigationDrawerItem(
+                icon = { GridIcon(true) }, label = { T("حضور و غیاب") }, selected = false,
+                onClick = { page = "attendance" }
+            )
+            NavigationDrawerItem(
+                icon = { GradeIcon() }, label = { T("دفتر نمره") }, selected = false,
+                onClick = { page = "grades" }
+            )
+            HorizontalDivider(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), 0.5.dp, SoftLine)
+            T("موارد اخیر", Modifier.padding(horizontal = 28.dp, vertical = 4.dp), 12, Accent)
+            RecentList(Modifier.weight(1f)) { recent ->
+                // The pages show the saved school and class, so choose the entry's first
+                if (recent.school.isNotEmpty()) {
+                    val editor = store(context).edit().putString("school", recent.school)
+                    if (recent.className.isNotEmpty())
+                        editor.putString("className:${recent.school}", recent.className)
+                    editor.apply()
+                }
+                rosterBack = ""
+                val grades = recent.page == "exam" || recent.page == "student"
+                target = if (grades) recent else null
+                page = if (grades) "grades" else recent.page
+            }
+        }
+    }) {
+        Box(Modifier.fillMaxSize().safeDrawingPadding()) {
+            Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                TextButton({ scope.launch { drawer.open() } }) { MenuIcon() }
+                T("‎Class+‎", Modifier.weight(1f).wrapContentWidth(), 20)
+                var menu by remember { mutableStateOf(false) }
+                var settings by rememberSaveable { mutableStateOf(false) }
+                Box {
+                    TextButton({ menu = true }) { T("⋮", size = 24) }
+                    // As on a 720 x 1600 screenshot: a fixed width; the height grows with the items up to a maximum
+                    val screen = LocalConfiguration.current
+                    DropdownMenu(menu, { menu = false },
+                        Modifier.width((screen.screenWidthDp * 0.535f).dp).heightIn(max = (screen.screenHeightDp * 0.53f).dp)) {
+                        // New items go above this one; settings stays at the bottom
+                        Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp), Alignment.CenterEnd) {
+                            SettingsButton { menu = false; settings = true }
+                        }
+                    }
+                }
+                if (settings) SettingsDialog { settings = false }
+            }
+        }
+    }
+}
+
+// A white gear in an orange circle
+@Composable
+private fun SettingsButton(onClick: () -> Unit) {
+    val orange = Color(0xFFDA7757)
+    Canvas(Modifier.size(40.dp).clip(CircleShape).background(orange)
+            .clickable(onClick = onClick).semantics { contentDescription = "تنظیمات" }) {
+        val unit = size.minDimension / 40f
+        // Eight teeth around a ring
+        for (i in 0 until 8) {
+            val angle = i * Math.PI / 4
+            val direction = Offset(kotlin.math.cos(angle).toFloat(), kotlin.math.sin(angle).toFloat())
+            drawLine(Color.White, center + direction * (7f * unit), center + direction * (10.5f * unit), 3.6f * unit)
+        }
+        drawCircle(Color.White, 8f * unit)
+        drawCircle(orange, 3.5f * unit)
+    }
+}
+
+// A tap on a calendar applies it at once
+@Composable
+private fun SettingsDialog(close: () -> Unit) {
+    val context = LocalContext.current
+    val backup = rememberBackupActions()
+    var photoList by remember { mutableStateOf(false) }
+    if (photoList) ExamPhotosDialog { photoList = false }
+    AlertDialog(
+        onDismissRequest = close,
+        title = { T("تنظیمات", size = 17) },
+        text = {
+            Column {
+                T("تقویم", size = 13, color = Accent)
+                listOf(false to "شمسی", true to "میلادی").forEach { (value, label) ->
+                    Row(Modifier.fillMaxWidth().clickable { CalendarChoice.choose(context, value) },
+                        verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(CalendarChoice.gregorian == value, { CalendarChoice.choose(context, value) })
+                        T(label)
+                    }
+                }
+                HorizontalDivider(Modifier.padding(vertical = 8.dp), 0.5.dp, SoftLine)
+                T("پشتیبان (گوشی یا گوگل‌درایو)", size = 13, color = Accent)
+                TextButton(backup.save) { T("تهیهٔ پشتیبان") }
+                TextButton(backup.load) { T("بازیابی پشتیبان") }
+                TextButton({ photoList = true }) { T("حذف عکس‌های یک آزمون") }
+            }
+        },
+        confirmButton = { CancelButton(close) }
+    )
+}
+
+// The chosen school and class, saved between runs
+class Selection(private val context: Context, private val drafts: MutableMap<String, ClassList>,
+                private val history: History) {
+    var schools by mutableStateOf(loadNames(context, "schools"))
+    var school by mutableStateOf(loadSelected(context, "school"))
+    var classes by mutableStateOf(openSchool(context, school))
+    var className by mutableStateOf(loadSelected(context, "className:$school"))
+
+    fun chooseSchool(item: String) {
+        if (item !in schools) schools = schools + item
+        school = item
+        saveNames(context, "schools", schools, "school", item)
+        classes = openSchool(context, item)
+        className = loadSelected(context, "className:$item")
+    }
+
+    fun chooseClass(item: String) {
+        if (item !in classes) classes = classes + item
+        className = item
+        saveNames(context, "classes:$school", classes, "className:$school", item)
+    }
+
+    // Moves a saved value to a new key, or removes it when "to" is null
+    private fun move(from: String, to: String?) {
+        val prefs = store(context)
+        val value = prefs.getString(from, null) ?: return
+        val editor = prefs.edit().remove(from)
+        if (to != null) editor.putString(to, value)
+        editor.apply()
+    }
+
+    // Students, exams and unsaved edits follow their class
+    private fun moveClass(fromSchool: String, from: String, toSchool: String?, to: String) {
+        val old = studentsKey(fromSchool, from)
+        val new = toSchool?.let { studentsKey(it, to) }
+        moveClassData(context, fromSchool, from, toSchool, to)
+        moveSubjects(context, fromSchool, from, toSchool, to)
+        // A renamed school moves its timetables as a whole
+        if (toSchool == fromSchool) renameInWeeks(context, fromSchool, from, to)
+        else if (toSchool == null) renameInWeeks(context, fromSchool, from, null)
+        if (toSchool != null) moveLogs(context, fromSchool, from, toSchool, to)
+        moveRecents(context, fromSchool, from, toSchool, to)
+        val draft = drafts.remove(old)
+        if (draft != null && new != null) drafts[new] = draft.also { it.key = new }
+    }
+
+    fun renameSchool(old: String, new: String): Boolean {
+        val changed = applySchoolName(old, new)
+        if (changed && old != new) history.add { s, forward ->
+            if (forward) s.applySchoolName(old, new) else s.applySchoolName(new, old)
+        }
+        return changed
+    }
+
+    private fun applySchoolName(old: String, new: String): Boolean {
+        if (new == old) return true
+        if (new in schools) return false
+        loadNames(context, "classes:$old").forEach { moveClass(old, it, new, it) }
+        moveSchoolSchedules(context, old, new)
+        // Including the records of classes deleted earlier
+        moveLogs(context, old, null, new, null)
+        moveRecents(context, old, "", new, "")
+        move("classes:$old", "classes:$new")
+        move("className:$old", "className:$new")
+        schools = schools.map { if (it == old) new else it }
+        if (school == old) school = new
+        saveNames(context, "schools", schools, "school", school)
+        return true
+    }
+
+    fun deleteSchool(item: String) {
+        history.clear()
+        loadNames(context, "classes:$item").forEach { moveClass(item, it, null, it) }
+        moveSchoolSchedules(context, item, null)
+        moveRecents(context, item, "", null, "")
+        move("classes:$item", null)
+        move("className:$item", null)
+        schools = schools - item
+        if (school == item) {
+            school = ""
+            classes = emptyList()
+            className = ""
+        }
+        saveNames(context, "schools", schools, "school", school)
+    }
+
+    fun renameClass(old: String, new: String): Boolean {
+        val owner = school
+        val changed = applyClassName(owner, old, new)
+        if (changed && old != new) history.add { s, forward ->
+            if (forward) s.applyClassName(owner, old, new) else s.applyClassName(owner, new, old)
+        }
+        return changed
+    }
+
+    private fun applyClassName(owner: String, old: String, new: String): Boolean {
+        if (new == old) return true
+        val list = loadNames(context, "classes:$owner")
+        if (new in list) return false
+        moveClass(owner, old, owner, new)
+        val renamed = list.map { if (it == old) new else it }
+        var selected = loadSelected(context, "className:$owner")
+        if (selected == old) selected = new
+        saveNames(context, "classes:$owner", renamed, "className:$owner", selected)
+        if (owner == school) {
+            classes = renamed
+            className = selected
+        }
+        return true
+    }
+
+    fun deleteClass(item: String) {
+        history.clear()
+        moveClass(school, item, null, item)
+        classes = classes - item
+        if (className == item) className = ""
+        saveNames(context, "classes:$school", classes, "className:$school", className)
+    }
+}
+
+class ClassList(var key: String, saved: List<Student>) {
+    val rows = mutableStateListOf<Student>().apply { addAll(saved.ifEmpty { listOf(Student()) }) }
+    var locked by mutableStateOf(saved.isNotEmpty())
+}
+
+@Composable
+fun Roster(drafts: MutableMap<String, ClassList>, history: History, close: () -> Unit) {
+    val context = LocalContext.current
+    var tab by remember { mutableStateOf(0) }
+    fun toast(m: String) = Toast.makeText(context, m, Toast.LENGTH_LONG).show()
+
+    val selection = remember { Selection(context, drafts, history) }
+    val school = selection.school
+    val className = selection.className
+    LaunchedEffect(school, className) { addRecent(context, Recent("roster", school, className)) }
+
+    val current = remember(school, className) {
+        if (school.isEmpty() || className.isEmpty()) null
+        else studentsKey(school, className).let { key ->
+            drafts.getOrPut(key) { ClassList(key, openClass(context, key)) }
+        }
+    }
+    val rows = current?.rows ?: mutableListOf()
+    val locked = current?.locked ?: true
+    fun setLocked(value: Boolean) { current?.locked = value }
+
+    // Puts the file's students in the list; nothing is saved until the tick is pressed
+    fun addImported(found: List<Student>, replace: Boolean) {
+        if (replace) rows.clear()
+        val codes = rows.map { it.code }.toSet()
+        val new = found.filter { it.code.isBlank() || it.code !in codes }
+        rows.removeAll { it.isBlank }
+        rows.addAll(new)
+        setLocked(false)
+        tab = 0
+        toast("${faNumber(new.size)} دانش‌آموز ${if (replace) "جایگزین" else "اضافه"} شد. بررسی کنید و ثبت را بزنید.")
+    }
+    // The students of a file waiting for the choice between replacing and adding
+    var imported by remember(school, className) { mutableStateOf<List<Student>?>(null) }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val found = runCatching { importXlsx(context, uri) }.getOrNull()
+        if (found.isNullOrEmpty()) toast("فایل خوانده نشد یا داده‌ای نداشت.")
+        else if (rows.all { it.isBlank }) addImported(found, false)
+        else imported = found
+    }
+    imported?.let { found ->
+        AlertDialog(
+            onDismissRequest = { imported = null },
+            text = {
+                // Right to left, so all three lines start at the right edge
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.Start) {
+                        T("این کلاس از قبل لیست دارد.")
+                        Spacer(Modifier.height(8.dp))
+                        val flush = PaddingValues(0.dp)
+                        TextButton({ imported = null; addImported(found, true) }, contentPadding = flush) { T("جایگزین لیست فعلی شود.") }
+                        TextButton({ imported = null; addImported(found, false) }, contentPadding = flush) { T("به لیست فعلی اضافه شود.") }
+                    }
+                }
+            },
+            confirmButton = { CancelButton { imported = null } }
+        )
+    }
+
+    Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            T("لیست کلاسی", Modifier.weight(1f).padding(16.dp), 19)
+        }
+        PickerBox(selection.schools, school, "نام مدرسه", "افزودن مدرسه...",
+            selection::renameSchool, selection::deleteSchool) { selection.chooseSchool(it) }
+        // A class belongs to a school, so this box appears once a school is chosen
+        if (school.isNotEmpty()) key(school) {
+            PickerBox(selection.classes, className, "نام کلاس", "افزودن کلاس...",
+                selection::renameClass, selection::deleteClass) { selection.chooseClass(it) }
+        }
+        TabRow(
+            tab,
+            indicator = { p -> with(TabRowDefaults) { HorizontalDivider(Modifier.tabIndicatorOffset(p[tab]), thickness = 1.dp, color = Accent) } },
+            divider = { HorizontalDivider(thickness = 0.5.dp, color = SoftLine) }
+        ) {
+            listOf("ورود دستی", "ورود با فایل xlsx").forEachIndexed { i, title ->
+                Tab(tab == i, { tab = i }, text = { T(title) })
+            }
+        }
+        if (current == null) {
+            Box(Modifier.weight(1f).fillMaxWidth().padding(24.dp), Alignment.Center) {
+                T("ابتدا مدرسه و کلاس را انتخاب کنید.", color = Accent)
+            }
+        } else if (tab == 1) {
+            Column(Modifier.weight(1f).fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                T("ستون‌های فایل: کد ملی، نام، نام خانوادگی.")
+                TextButton({
+                    picker.launch(arrayOf("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application/octet-stream"))
+                }) { T("باز کردن فایل اکسل", size = 17, color = Accent) }
+            }
+        } else {
+            Row(Modifier.padding(horizontal = 8.dp).padding(top = 12.dp).height(44.dp).background(Color(0xFF1A1A18))) {
+                Cell(0.6f) { T("ردیف", size = 13) }
+                Cell(1.5f) { T("کد ملی", size = 13) }
+                Cell(1f) { T("نام", size = 13) }
+                Cell(1.3f) { T("نام خانوادگی", size = 13) }
+            }
+            LazyColumn(Modifier.weight(1f).padding(horizontal = 8.dp)) {
+                itemsIndexed(rows) { i, s ->
+                    Row(Modifier.height(48.dp)) {
+                        Cell(0.6f) { T(faNumber(i + 1)) }
+                        Cell(1.5f) {
+                            Input(s.code, locked, KeyboardType.Number) { v ->
+                                rows[i] = s.copy(code = latinDigits(v).filter { it.isDigit() }.take(10))
+                            }
+                        }
+                        Cell(1f) { Input(s.first, locked) { rows[i] = s.copy(first = it) } }
+                        Cell(1.3f) { Input(s.last, locked) { rows[i] = s.copy(last = it) } }
+                    }
+                }
+                if (!locked) item {
+                    Box(Modifier.fillMaxWidth().padding(12.dp), Alignment.Center) {
+                        Box(Modifier.size(48.dp).background(ButtonFill, CircleShape).clickable { rows.add(Student()) }, Alignment.Center) {
+                            T("+", size = 26, color = Ink)
+                        }
+                    }
+                }
+            }
+        }
+        // Fixed bottom bar; in RTL the first item sits at the bottom right
+        Row(Modifier.fillMaxWidth().padding(12.dp), Arrangement.spacedBy(10.dp)) {
+            Pill("بستن", Modifier.weight(1f), onClick = close)
+            if (tab == 0 && current != null) {
+                IconPill(true, Modifier.weight(1f), !locked) {
+                    val list = rows.filterNot { it.isBlank }
+                    val bad = list.indexOfFirst { it.code.length != 10 || it.first.isBlank() || it.last.isBlank() }
+                    val repeated = list.map { it.code }.distinct().size != list.size
+                    when {
+                        list.isEmpty() -> toast("هیچ دانش‌آموزی وارد نشده.")
+                        bad >= 0 -> toast("ردیف ${faNumber(bad + 1)} کامل نیست (کد ملی باید ۱۰ رقم باشد).")
+                        repeated -> toast("کد ملی تکراری وجود دارد.")
+                        else -> {
+                            rows.clear(); rows.addAll(list)
+                            save(context, current.key, list); setLocked(true); toast("ثبت شد.")
+                        }
+                    }
+                }
+                Pill("ویرایش", Modifier.weight(1f), locked) { setLocked(false) }
+            }
+        }
+    }
+}
+
+// Expandable box for choosing or adding a name (high school, class)
+@Composable
+internal fun PickerBox(names: List<String>, selected: String, title: String, addLabel: String,
+                      onRename: (String, String) -> Boolean, onDelete: (String) -> Unit, editable: Boolean = false, types: List<String> = emptyList(),
+                      onChoose: (String) -> Unit) {
+    val focus = LocalFocusManager.current
+    var expanded by remember { mutableStateOf(false) }
+    var adding by remember { mutableStateOf(false) }
+    var name by remember { mutableStateOf("") }
+    var type by remember { mutableStateOf(types.firstOrNull() ?: "") }
+    var renaming by remember { mutableStateOf<String?>(null) }
+    var deleting by remember { mutableStateOf<String?>(null) }
+
+    renaming?.let { item -> NameDialog(item, { renaming = null }) { onRename(item, it) } }
+    deleting?.let { item ->
+        ConfirmDialog("«$item» با همهٔ لیست‌ها و نمره‌هایش حذف شود؟", { deleting = null }) { onDelete(item) }
+    }
+
+    fun endAdding() { adding = false; name = ""; focus.clearFocus() }
+    fun collapse() { expanded = false; endAdding() }
+    fun choose(item: String) {
+        onChoose(item)
+        collapse()
+    }
+    fun add() {
+        val item = name.trim()
+        if (item.isEmpty()) return
+        choose(if (type.isEmpty() || item.startsWith("$type ")) item else "$type $item")
+    }
+
+    BackHandler(expanded) { collapse() }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 8.dp).border(0.5.dp, SoftLine)) {
+        Row(Modifier.fillMaxWidth().clickable { if (expanded) collapse() else expanded = true }.padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            T(selected.ifEmpty { title }, Modifier.weight(1f))
+            T(if (expanded) "▲" else "▼", size = 11, color = Accent)
+        }
+        if (expanded) {
+            HorizontalDivider(thickness = 0.5.dp, color = SoftLine)
+            // Scrolls when there are many schools, so the add button stays reachable
+            Column(Modifier.heightIn(max = 192.dp).verticalScroll(rememberScrollState())) {
+                names.forEach { item ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        T(item, Modifier.weight(1f).clickable { choose(item) }.padding(14.dp))
+                        if (editable) {
+                            EditButton { renaming = item }
+                            TrashButton { deleting = item }
+                        }
+                    }
+                }
+            }
+            if (!editable) {
+                if (names.isEmpty()) T("از «برنامهٔ هفتگی» اضافه کنید.", Modifier.padding(14.dp), 13, Accent)
+            } else {
+                if (adding) {
+                    val requester = remember { FocusRequester() }
+                    LaunchedEffect(Unit) { requester.requestFocus() }
+                    if (types.isNotEmpty()) Row(Modifier.fillMaxWidth(), Arrangement.SpaceEvenly) {
+                        types.forEach {
+                            Row(Modifier.clickable { type = it }, verticalAlignment = Alignment.CenterVertically) {
+                                RadioButton(type == it, { type = it })
+                                T(it, size = 13)
+                            }
+                        }
+                    }
+                    BasicTextField(
+                        name, { name = it },
+                        Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)
+                            .background(Color(0xFF1A1A18)).padding(12.dp).focusRequester(requester),
+                        singleLine = true,
+                        textStyle = TextStyle(color = Ink, fontFamily = Vazir, fontSize = 15.sp),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(onDone = { add() }),
+                        cursorBrush = SolidColor(Accent)
+                    )
+                }
+                if (name.isEmpty()) {
+                    Box(Modifier.fillMaxWidth(), Alignment.Center) { AddButton(addLabel) { adding = true } }
+                } else {
+                    // In RTL the first button sits on the right
+                    Row(Modifier.fillMaxWidth().padding(8.dp), Arrangement.SpaceEvenly) {
+                        CancelButton { endAdding() }
+                        SaveButton { add() }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun RowScope.Cell(weight: Float, fill: Color = Color.Transparent, content: @Composable () -> Unit) =
+    Box(Modifier.weight(weight).fillMaxHeight().background(fill).border(0.5.dp, SoftLine).padding(2.dp), Alignment.Center) { content() }
+
+@Composable
+private fun Input(value: String, locked: Boolean, type: KeyboardType = KeyboardType.Text, change: (String) -> Unit) =
+    BasicTextField(
+        value, change, Modifier.fillMaxWidth(), readOnly = locked, singleLine = true,
+        textStyle = TextStyle(color = Ink, fontFamily = Vazir, fontSize = 13.sp, textAlign = TextAlign.Center),
+        keyboardOptions = KeyboardOptions(keyboardType = type),
+        cursorBrush = SolidColor(Accent),
+        visualTransformation = VisualTransformation { TransformedText(styled(it.text), OffsetMapping.Identity) }
+    )
